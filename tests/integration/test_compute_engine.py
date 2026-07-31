@@ -23,14 +23,10 @@ from pathlib import Path
 import pytest
 
 from mystock.indicators.accounts import ACCOUNT_MAP_VERSION
-from mystock.indicators.formulas import (
-    CATALOG_A,
-    CATALOG_B,
-    FORMULA_SET_VERSION,
-    ValuationDefinition,
-)
+from mystock.indicators.catalog import CATALOG_A, CATALOG_B, FORMULA_SET_VERSION
 from mystock.indicators.models import SnapshotSpec
 from mystock.indicators.service import recompute_indicators
+from mystock.indicators.terms import ValuationDefinition
 from mystock.storage.database import connect
 from mystock.storage.migrations import migrate
 

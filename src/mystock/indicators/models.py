@@ -2,7 +2,8 @@
 
 Owned by the indicators layer: the compute engine (todo 13) builds an
 IndicatorContext from snapshot-selected Layer 1 facts, formula definitions
-(formulas.py, later formulas_b.py) consume it as pure functions, and the
+(the per-indicator modules under l2a/ and l2b/, assembled in catalog.py)
+consume it as pure functions, and the
 Layer 2 writer persists IndicatorResult rows. No DB, network, or clock
 access anywhere in this module.
 """

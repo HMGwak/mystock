@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 
-from mystock.indicators.formulas import ValuationDefinition
 from mystock.indicators.service import (
     ALL_DEFINITIONS,
     MARKET_CODES,
@@ -24,6 +23,7 @@ from mystock.indicators.service import (
     VALUATION_CODES,
     recompute_indicators,
 )
+from mystock.indicators.terms import ValuationDefinition
 from mystock.screening.scorecards import SCORECARDS
 from mystock.screening.service import run_screen
 from mystock.storage.database import connect

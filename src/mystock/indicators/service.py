@@ -50,11 +50,10 @@ from mystock.domain.identifiers import (
     SecurityId,
 )
 from mystock.indicators.accounts import ACCOUNT_MAP_VERSION, AccountResolver
-from mystock.indicators.formulas import (
-    CATALOG_A,
-    CATALOG_B,
+from mystock.indicators.catalog import (
+    ALL_DEFINITIONS,
     FORMULA_SET_VERSION,
-    ValuationDefinition,
+    VALUATION_CODES,
 )
 from mystock.indicators.models import (
     IndicatorContext,
@@ -64,14 +63,6 @@ from mystock.indicators.models import (
     Subject,
     compute_company_indicators,
     metric_observations,
-)
-
-ALL_DEFINITIONS: Final[tuple[IndicatorDefinition, ...]] = (*CATALOG_A, *CATALOG_B)
-
-# Valuation indicators are the only market-data consumers and are published
-# per security; everything else is published per corporation.
-VALUATION_CODES: Final[frozenset[str]] = frozenset(
-    d.code for d in CATALOG_B if isinstance(d, ValuationDefinition)
 )
 
 # L2a/L2b split: "statements" (L2a) = financial-statement-derived only;

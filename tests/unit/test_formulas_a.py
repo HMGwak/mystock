@@ -10,10 +10,17 @@ from decimal import Decimal
 
 from mystock.domain import CorporationId, FinancialFact, ValueSemantics
 from mystock.indicators.accounts import AccountResolver, CanonicalMetric
-from mystock.indicators.formulas import (
+from mystock.indicators.catalog import CATALOG_A, CATALOG_A_CODES
+from mystock.indicators.models import (
+    IndicatorContext,
+    MetricObservation,
+    SnapshotSpec,
+    Subject,
+    compute_company_indicators,
+    metric_observations,
+)
+from mystock.indicators.terms import (
     BASIS_ANNUAL,
-    CATALOG_A,
-    CATALOG_A_CODES,
     FORMULA_SET_VERSION,
     REASON_CONFLICTING_VALUES,
     REASON_MISSING_METRIC,
@@ -23,14 +30,6 @@ from mystock.indicators.formulas import (
     REASON_ZERO_DENOMINATOR,
     UNIT_RATIO,
     RatioDefinition,
-)
-from mystock.indicators.models import (
-    IndicatorContext,
-    MetricObservation,
-    SnapshotSpec,
-    Subject,
-    compute_company_indicators,
-    metric_observations,
 )
 
 DEFS: dict[str, RatioDefinition] = {d.code: d for d in CATALOG_A}
