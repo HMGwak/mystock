@@ -1,4 +1,4 @@
-"""Naming registry tests (canonical_metrics.json SSOT).
+"""Canonical metrics registry tests (canonical_metrics.json SSOT).
 
 Covers: JSON completeness, unregistered-code rejection, scorecard consistency.
 """

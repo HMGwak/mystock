@@ -1,13 +1,10 @@
-# mystock 설계·조사 문서
+# mystock 문서 목록 (Documentation Index)
 
-| 문서 | 내용 |
+`mystock` 프로젝트의 설계, 아키텍처 및 과거 기술 결정 기록 문서입니다.
+
+| 문서 | 설명 |
 | --- | --- |
-| **[plan.md](./plan.md)** | 이번에 세운 **상세 계획** (Phase A–H, 용어, 비범위) |
-| **[walkthrough.md](./walkthrough.md)** | **구현 결과** 안내 (무엇을 바꿨고 어떻게 쓰는지) |
-| [MASTER_PLAN.md](./MASTER_PLAN.md) | 짧은 실행 추적 메모 |
-| [architecture-folders.md](./architecture-folders.md) | 목표 폴더 계층 초안 |
-| [compute-l2a-formulas.md](./compute-l2a-formulas.md) | L2a formula 분류 |
-| [findings-fdr-krx-db.md](./findings-fdr-krx-db.md) | FDR/KRX·DB 조사 메모 |
-| [registry-json-direction.md](./registry-json-direction.md) | 명칭 JSON 방향 (구현 반영) |
+| **[architecture.md](./architecture.md)** | **현재 시스템 정본 아키텍처 (SSOT)**: 패키지 구조, L1a/L1b/L2a/L2b 레이어 정의, 단방향 의존성 흐름, L2a 수식 분류, 스키마 버저닝 정책 |
+| **[decisions.md](./decisions.md)** | **기술 결정 기록 (Decisions Log)**: FDR 제거, JSON SSOT 전환, DDL 버저닝, DB 정리, 패키지 리팩토링 등 시점별 기술 결정 및 변경 이력 |
 
- ind 읽을 때: **plan.md → walkthrough.md** 순서를 권장.
+문서 읽을 때: **architecture.md**로 현재 구조를 확인하고, 배경 및 변경 이력이 필요한 경우 **decisions.md**를 참고하세요.

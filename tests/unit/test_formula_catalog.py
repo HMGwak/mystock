@@ -1,4 +1,4 @@
-"""Per-indicator module contract tests (l2a statements/price layout).
+"""Formula catalog contract tests (l2a statements/price layout).
 
 Every L1b-derived (L2a) indicator lives under
 compute/l2a/formula/{statements,price}/... exposing DEFINITION (code, layer="l2a")

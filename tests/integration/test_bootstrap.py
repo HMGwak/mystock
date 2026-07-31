@@ -34,7 +34,7 @@ CONTROL_CORPS = ("10000001", "10000002", "10000003")
 SLOT_COUNT = len(TARGET_CORPS) * len(YEARS) * len(REPRT_CODES)  # 40
 
 FIXTURE = (
-    Path(__file__).parents[1] / "fixtures" / "raw" / "dart_fnltt_annual_11011.json"
+    Path(__file__).parents[1] / "fixtures" / "dart" / "dart_fnltt_annual_11011.json"
 ).read_bytes()
 NO_DATA = json.dumps(
     {"status": "013", "message": "조회된 데이타가 없습니다."}, ensure_ascii=False

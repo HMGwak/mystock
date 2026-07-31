@@ -4,3 +4,5 @@ __pycache__/
 .venv/
 data/
 .omo/
+dist/
+.pytest_cache/

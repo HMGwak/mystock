@@ -28,12 +28,7 @@ from mystock.db.storage.database import connect
 from mystock.db.storage.schema import apply_schema
 from mystock.screening.scorecards import SCORECARDS
 from mystock.screening.service import run_screen
-from tests.integration.test_compute_engine import (
-    FUNDAMENTAL_COUNT,
-    VALUATION_COUNT,
-    _seed,
-    _snapshot,
-)
+from tests.integration.conftest import FUNDAMENTAL_COUNT, VALUATION_COUNT, _seed, _snapshot
 
 EXPECTED_VALUATION_CODES = {
     "price_to_earnings_ratio",

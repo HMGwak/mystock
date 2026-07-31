@@ -13,7 +13,7 @@ from mystock.db.ingestion.dart.normalize import (
     normalize_fnltt_singl_acnt_all,
 )
 
-FIXTURES = Path(__file__).parents[1] / "fixtures" / "raw"
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "dart"
 ANNUAL = FIXTURES / "dart_fnltt_annual_11011.json"
 INTERIM = FIXTURES / "dart_fnltt_interim_11013.json"
 

@@ -27,7 +27,7 @@ companies for one year + one real FDR snapshot. OFS-only selection rule
 market cap ascending (stock_code tiebreak); the FIRST candidate whose CFS
 request returns vendor status 013 (i.e. ingest falls back to OFS) is adopted;
 corp_class='K' is then verified via company.json. Raw responses are copied
-into tests/fixtures/raw/ and scanned for the API key.
+into tests/fixtures/real/ and scanned for the API key.
 """
 
 from __future__ import annotations
@@ -54,7 +54,8 @@ from mystock.screening.scorecards import DEFAULT_BALANCED
 from mystock.screening.service import run_screen
 from mystock.screening.universe import classify_preferred
 
-FIXTURES = Path(__file__).parents[1] / "fixtures" / "raw"
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "dart"
+REAL_FIXTURES = Path(__file__).parents[1] / "fixtures" / "real"
 SAMSUNG_FIXTURE = FIXTURES / "dart_fnltt_e2e_samsung_like_11011.json"
 BANK_FIXTURE = FIXTURES / "dart_fnltt_e2e_bank_11011.json"
 
@@ -414,13 +415,13 @@ def test_smoke_real_dart_and_krx(tmp_path: Path) -> None:
         # Every financial probe above was gated on corp_class='K'.
         print("selected corp corp_class=K (verified before CFS probe)")
 
-        # Fixture refresh: copy the three corps' financial raws into fixtures/raw.
+        # Fixture refresh: copy the three corps' financial raws into fixtures/real.
         ingested[ofs_code] = (f"ofs_{ofs_code}", ofs_result)
         for stock_code, (name, result) in ingested.items():
             assert result.raw_file_ids
             body, vendor_status = _load_raw_bytes(conn, result.raw_file_ids[-1])
             assert vendor_status == "000"
-            dest = FIXTURES / f"dart_fnltt_real_{name}_{SMOKE_YEAR}_{result.scope}.json"
+            dest = REAL_FIXTURES / f"dart_fnltt_real_{name}_{SMOKE_YEAR}_{result.scope}.json"
             dest.write_bytes(body)
             saved.append(dest)
             print(f"saved fixture {dest.name} ({len(body)} bytes, stock={stock_code})")
@@ -429,7 +430,7 @@ def test_smoke_real_dart_and_krx(tmp_path: Path) -> None:
         conn.close()
 
     # The API key must not appear in ANY saved fixture file.
-    for path in FIXTURES.iterdir():
+    for path in REAL_FIXTURES.iterdir():
         if path.is_file():
             assert api_key.encode() not in path.read_bytes(), f"API key leaked into {path}"
     assert len(saved) == 4

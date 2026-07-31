@@ -1,4 +1,4 @@
-"""Regression coverage for the F3 findings (see .omo/evidence/f3-dart-screener.md).
+"""Regression coverage for filing-period bugs found during DART ingest hardening.
 
 F1: the ``ingest dart --corp`` path (_commit_batch) never persisted
 filing.accepted_at, so every --corp-ingested filing was invisible to
@@ -31,7 +31,7 @@ API_KEY = "integration-test-key-not-real"
 CORP_CODE = "00126380"
 FIXED_DAY = date(2027, 7, 30)
 ANNUAL_PATH = (
-    Path(__file__).parents[1] / "fixtures" / "raw" / "dart_fnltt_e2e_samsung_like_11011.json"
+    Path(__file__).parents[1] / "fixtures" / "dart" / "dart_fnltt_e2e_samsung_like_11011.json"
 )
 
 # One (reprt_code, rcept_no, balance-sheet scale) per report slot of FY2025.

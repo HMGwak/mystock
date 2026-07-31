@@ -1,5 +1,6 @@
-"""Shared pytest fixtures.
+"""Top-level pytest configuration.
 
-Empty for now; raw API response fixtures under tests/fixtures/raw/ are
-populated by later todos (hand-written first, refreshed by the smoke todo).
+No shared fixtures live here: unit tests build their own tmp state inline,
+and the compute-engine fixture shared across integration tests lives in
+``tests/integration/conftest.py`` (scoped to where it's used).
 """

@@ -8,7 +8,7 @@ import sqlite3
 from pathlib import Path
 
 from mystock.db.ingestion.dart import FetchedPayload, RawFileStore, request_fingerprint
-from mystock.db.storage.database import resolve_stored_path, stored_path_text
+from mystock.db.storage.paths import resolve_stored_path, stored_path_text
 from mystock.db.storage.schema import apply_schema
 
 

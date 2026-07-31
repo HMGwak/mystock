@@ -74,7 +74,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from mystock.config import Settings
-from mystock.db.storage.database import resolve_stored_path, stored_path_text
+from mystock.db.storage.paths import resolve_stored_path, stored_path_text
 from mystock.domain.identifiers import RawFileId
 
 BASE_URL = "https://opendart.fss.or.kr/api/"

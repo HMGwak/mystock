@@ -1,0 +1,65 @@
+# mystock 아키텍처 및 설계 결정 기록 (Decisions Log)
+
+이 문서는 `mystock` 프로젝트의 주요 아키텍처 및 기술적 결정 사항을 최신순(Newest First)으로 기록하는 이력 관리 로그입니다.
+
+---
+
+## [2026-07-31] 05. 패키지 구조 재편 및 대규모 모듈 통합 (Phase G/H)
+
+- **결정 (Decision)**: 최상위 패키지 구조를 `src/mystock/{domain,reference,db/{ingestion,storage},compute,screening,presentation}`으로 일원화하고, `indicators/` 및 `storage/`, `ingestion/`을 통합 이전함. 루트 `main.py` 삭제.
+- **이유 (Why)**:
+  - 기존 `ingestion/`, `storage/`, `indicators/` 간의 경계가 모호하고 `db`와 `compute` 레이어 구분이 불분명하여 모듈 응집도를 높이고 단방향 의존성 흐름을 명확히 함.
+  - 루트 `main.py` 대신 `uv run mystock` 및 `uv run python -m mystock`을 단일 공식 CLI 엔트리포인트로 정리.
+- **변경 사항 (What Changed)**:
+  - `ingestion/` 및 `storage/` -> `db/ingestion/`, `db/storage/`로 이동.
+  - `indicators/` -> `compute/`로 변경 및 수식을 `l2a/formula/{statements,price/valuation}` 2단 디렉터리로 계층화.
+  - 레지스트리 데이터를 `reference/` 패키지로 배치.
+  - `main.py` 파일 전면 삭제.
+
+---
+
+## [2026-07-31] 04. 데이터 디렉터리 임시 DB 파일 및 병렬 머지 정리
+
+- **결정 (Decision)**: 병렬 수집 과정에서 생성되었던 임시 백업 및 pre-merge DB 파일(`*.pre-merge-*.db`, `mystock.db.backup-*`)과 병렬 머지 스크립트(`merge_dart.py`)를 정리함.
+- **이유 (Why)**:
+  - 정본 DB(`data/db/mystock.db`)에 DART 재무 팩트와 KRX 일별 시세 데이터가 완전히 머지 완료되어 임시 스냅샷의 보관 필요성이 사라짐.
+  - 대용량 DB 백업 파일(총 1.5GB 이상) 보관으로 인한 디스크 공간 낭비 방지.
+- **변경 사항 (What Changed)**:
+  - `data/db/mystock.db` 정본 파일만 유지하고, pre-merge 및 자동 백업 DB 파일 일체 삭제.
+  - 일회성 병렬 데이터 머지 도구인 `merge_dart.py` 삭제.
+
+---
+
+## [2026-07-31] 03. 계정·지표 정규 명칭 사전 JSON SSOT 전환
+
+- **결정 (Decision)**: 정규 지표 명칭 레지스트리의 단일 진실 출처(SSOT)를 기존 `data/db/mapping.db` (SQLite)에서 Python 패키지 내 `src/mystock/reference/canonical_metrics.json` 코드로 전면 이전.
+- **이유 (Why)**:
+  - SQLite 파일(`mapping.db`)과 코드 레지스트리 간 이중 관리 부담 및 불일치 문제 해소.
+  - Git 기반 코드 버전 관리(diff 추적) 용이성 확보 및 테스트 환경 독립성 향상.
+- **변경 사항 (What Changed)**:
+  - `canonical_metrics.json` 표준 정의 파일 추가 및 `AccountResolver` 등 관련 로직이 해당 JSON을 직접 로드하도록 수정.
+  - `data/db/mapping.db` 참조 제거 및 불필요화.
+
+---
+
+## [2026-07-31] 02. DDL 버저닝 용어 명확화 (`migrations` -> `schema_versions`)
+
+- **결정 (Decision)**: 기존 `storage/migrations/` 및 `migrate()` 함수명을 `db/storage/schema_versions/` 및 `apply_schema()`로 변경.
+- **이유 (Why)**:
+  - "마이그레이션(Migration)"이라는 명칭이 서로 다른 DB 간의 데이터 병합(merge) 작업으로 오해되는 용어 혼선 해소.
+  - 해당 스크립트들이 오직 **SQLite 테이블 DDL 버저닝**만을 수행함을 명확히 표기.
+- **변경 사항 (What Changed)**:
+  - DDL 스크립트 경로를 `src/mystock/db/storage/schema_versions/`로 변경.
+  - 스키마 적용 러너를 `apply_schema(conn)`로 확정하고 임시 별칭(`migrate`) 삭제.
+
+---
+
+## [2026-07-31] 01. 시세 수집 FDR 제거 및 KRX OpenAPI 전용 일원화
+
+- **결정 (Decision)**: FinanceDataReader(FDR) 패키지 의존성 및 관련 시세 수집 경로를 전면 삭제하고, 시세 수집 및 가치평가 배수 계산을 **KRX OpenAPI (`l1b_price_daily`)**로 일원화.
+- **이유 (Why)**:
+  - FDR 수집 시세의 파편화 및 딜레이 문제를 해결하고, 10개년(2016~현재) 전 상장사 OHLCV, 시가총액, 상장주식수 팩트를 KRX 공식 API 기반으로 일별 wide 테이블(`l1b_price_daily`)에 정규화하여 안정적 확보.
+- **변경 사항 (What Changed)**:
+  - `ingestion/market.py` (FDR 수집기) 및 `normalize_market.py` 삭제.
+  - `pyproject.toml`에서 `finance-datareader`, `pandas` 의존성 제거.
+  - 가치 지표(`price_to_*`) 및 유니버스 시세 팩트 입력 소스를 `l1b_price_daily`로 배선 변경.

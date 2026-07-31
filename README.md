@@ -84,7 +84,7 @@ data/
 └── l3_external/       예약 (v1 미구현)
 ```
 
-계정·지표 **정규 명칭**은 `src/mystock/storage/ref/canonical_metrics.json` (git 관리).
+계정·지표 **정규 명칭**은 `src/mystock/reference/canonical_metrics.json` (git 관리).
 
 정정공시가 나와도 원본은 append-only로 쌓이고, 지표 계산 시에는 같은 보고서의 **최신 접수분**만 사용된다. 원본을 지우지 않으므로 계산식을 고쳐도 재수집 없이 `compute`만 다시 돌리면 된다.
 
@@ -99,7 +99,7 @@ data/
 | `l2_` | 파생 | `l2_compute_run`, `l2_indicator_value`, `l2_screen_*` |
 | `meta_` | 부기 | `meta_api_quota_day`, `meta_schema_migration` |
 
-DDL 변경은 `src/mystock/storage/schema_versions/NNNN_*.sql` 에 **새 파일**을 추가하고 `apply_schema` 로 적용한다 (이미 적용된 SQL 내용 수정 금지). 데이터 머지와 무관.
+DDL 변경은 `src/mystock/db/storage/schema_versions/NNNN_*.sql` 에 **새 파일**을 추가하고 `apply_schema` 로 적용한다 (이미 적용된 SQL 내용 수정 금지). 데이터 머지와 무관.
 
 ### 일별 시세: l1b_price_daily (KRX)
 
@@ -111,12 +111,12 @@ DDL 변경은 `src/mystock/storage/schema_versions/NNNN_*.sql` 에 **새 파일*
 - 원본: `data/l1_raw/market/krx_openapi/<MARKET>_<yyyymmdd>.json.gz`.
 - L2 가치 지표·유니버스 “최신 호가”는 이 테이블을 읽는다 (`l1b_market_observation` 은 레거시, 신규 write 없음).
 
-### 지표 레이어: L2a vs L2b
+### 지표 레이어 및 시스템 구조
 
-Layer 2 지표는 **입력 소스**로 두 층으로 나뉜다(지표 정의의 `layer` 태그 + `canonical_metric.layer` 컬럼에 명시).
+시스템 레이어 정의, 상세 패키지 구조 및 의존성 방향은 [docs/architecture.md](docs/architecture.md)를 참고한다.
 
-- **L2a (`l2a`, L1b 1차 파생)**: 정규화된 L1b 팩트에서 바로 계산되는 모든 지표. 재무제표 유래(수익성·안정성·회전율·성장·현금흐름·Piotroski)와 L1b 시세 관측(`l1b_market_observation`)을 쓰는 가치 지표(`price_to_earnings_ratio`/`price_to_book_ratio`/`price_to_sales_ratio`/`price_to_cash_flow_ratio`)를 모두 포함한다. subject 종류는 레이어와 별개다 — 재무 지표는 법인(corporation), 가치 지표는 종목(security)으로 발행된다. `uv run mystock compute --layer l2a`로 L2a만 계산한다.
-- **L2b (`l2b`, 2차 파생 / 비-L1b)**: L2 지표의 2차 파생, 횡단면 순위, L1b 밖 외부 시계열 등 **L1b만으로 설명되지 않는** 지표용 예약 레이어. v1에는 모듈이 없다.
+- **L2a (`l2a`, L1b 1차 파생)**: 정규화된 L1b 팩트에서 바로 계산되는 모든 지표. 재무제표 유래(수익성·안정성·회전율·성장·현금흐름·Piotroski)와 L1b 시세 관측을 쓰는 가치 지표(`price_to_earnings_ratio`/`price_to_book_ratio`/`price_to_sales_ratio`/`price_to_cash_flow_ratio`)를 포함한다. `uv run mystock compute --layer l2a`로 L2a만 계산한다.
+- **L2b (`l2b`, 2차 파생 / 비-L1b)**: L2 지표의 2차 파생, 횡단면 순위, L1b 밖 외부 시계열(`data/l3_external/`) 등 **L1b만으로 설명되지 않는** 지표용 예약 레이어. v1에는 모듈이 없다.
 
 기본값 `--layer all`은 두 레이어 전부(현재는 L2a와 동일)이며, 요청한 레이어는 `compute_run.selection_policy_json`에 기록된다.
 

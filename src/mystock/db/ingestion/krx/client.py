@@ -37,7 +37,7 @@ from typing import Literal
 
 import httpx
 
-from mystock.db.storage.database import stored_path_text
+from mystock.db.storage.paths import stored_path_text
 from mystock.domain.identifiers import RawFileId
 
 BASE_URL = "https://data-dbg.krx.co.kr/svc/apis"

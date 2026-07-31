@@ -20,7 +20,7 @@ API_KEY = "integration-test-key-not-real"
 CORP_CODE = "00126380"
 FIXED_DAY = date(2026, 7, 30)
 ANNUAL = (
-    Path(__file__).parents[1] / "fixtures" / "raw" / "dart_fnltt_annual_11011.json"
+    Path(__file__).parents[1] / "fixtures" / "dart" / "dart_fnltt_annual_11011.json"
 ).read_bytes()
 NO_DATA = json.dumps(
     {"status": "013", "message": "조회된 데이타가 없습니다."}, ensure_ascii=False

@@ -24,6 +24,12 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mystock"]
+# Read at import time (mystock.reference.canonical_metrics,
+# mystock.db.storage.schema) - must ship in the wheel, not just sdist.
+artifacts = [
+    "src/mystock/reference/canonical_metrics.json",
+    "src/mystock/db/storage/schema_versions/*.sql",
+]
 
 [tool.ruff]
 target-version = "py312"
