@@ -14,7 +14,7 @@ from mystock.compute.terms import (
     REASON_MISSING_PRIOR_PERIOD,
     REASON_NOT_APPLICABLE_SECTOR,
 )
-from tests.unit.formula_fixtures_b import (
+from tests.unit.formula_fixtures import (
     DEFS,
     END_2021,
     END_2022,
@@ -27,10 +27,10 @@ from tests.unit.formula_fixtures_b import (
     START_2023,
     START_2024,
 )
-from tests.unit.formula_fixtures_b import ctx as ctx_b
-from tests.unit.formula_fixtures_b import flow as flow_b
-from tests.unit.formula_fixtures_b import mkt as mkt_b
-from tests.unit.formula_fixtures_b import obs as obs_b
+from tests.unit.formula_fixtures import ctx as ctx_b
+from tests.unit.formula_fixtures import flow as flow_b
+from tests.unit.formula_fixtures import mkt as mkt_b
+from tests.unit.formula_fixtures import obs as obs_b
 
 
 def fscore_metrics(cfo_2024: str = "250") -> tuple[MetricObservation, ...]:

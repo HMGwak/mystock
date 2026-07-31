@@ -1,10 +1,14 @@
-"""Shared catalog-B fixture builders (growth, cash flow, valuation, Piotroski).
+"""Shared fixture builders for growth, cash-flow, valuation and Piotroski tests.
 
-CATALOG_B formulas are split across three test files by formula subtree
-(test_formula_statements.py's growth+cash_flow section, test_formula_valuation.py,
-test_formula_piotroski.py); all three need the identical observation/context
-builders and date/receipt constants, so they live here once instead of
+These formulas are exercised from three test files (the growth + cash_flow
+sections of test_formula_statements.py, test_formula_valuation.py, and
+test_formula_piotroski.py). All three need the same observation/context
+builders and date/receipt constants, so they live here once rather than
 duplicated per file. Not itself a test module (no test_ prefix).
+
+The ``_b`` suffix on the imported aliases in those files is a leftover of the
+old CATALOG_A/CATALOG_B split; it only disambiguates against the ratio-shaped
+builders defined locally in test_formula_statements.py.
 """
 
 from datetime import date, datetime

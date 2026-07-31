@@ -40,7 +40,7 @@ from mystock.compute.terms import (
     UNIT_RATIO,
 )
 from mystock.domain import CorporationId, FinancialFact, ValueSemantics
-from tests.unit.formula_fixtures_b import (
+from tests.unit.formula_fixtures import (
     CAPEX_STD_ID,
     END_2021,
     END_2022,
@@ -54,10 +54,10 @@ from tests.unit.formula_fixtures_b import (
     START_2023,
     START_2024,
 )
-from tests.unit.formula_fixtures_b import DEFS as DEFS_B
-from tests.unit.formula_fixtures_b import ctx as ctx_b
-from tests.unit.formula_fixtures_b import flow as flow_b
-from tests.unit.formula_fixtures_b import obs as obs_b
+from tests.unit.formula_fixtures import DEFS as DEFS_B
+from tests.unit.formula_fixtures import ctx as ctx_b
+from tests.unit.formula_fixtures import flow as flow_b
+from tests.unit.formula_fixtures import obs as obs_b
 
 DEFS_A: dict[str, RatioDefinition] = {d.code: d for d in CATALOG_A}
 

@@ -57,7 +57,8 @@ from mystock.compute.context import (
     compute_company_indicators,
     metric_observations,
 )
-from mystock.compute.reader import Layer1Reader, _iso
+from mystock.compute.reader import Layer1Reader
+from mystock.compute.timestamps import iso
 from mystock.domain.facts import FinancialFact
 from mystock.domain.identifiers import (
     ComputeRunId,
@@ -92,8 +93,8 @@ def _input_fingerprint(
     selection changes it. Non-selected rows never influence the hash.
     """
     payload = {
-        "available_as_of": _iso(snapshot.available_as_of),
-        "ingested_through": _iso(snapshot.ingested_through),
+        "available_as_of": iso(snapshot.available_as_of),
+        "ingested_through": iso(snapshot.ingested_through),
         "scope_order": list(snapshot.scope_order),
         "restatement_policy": snapshot.restatement_policy,
         "formula_set_version": FORMULA_SET_VERSION,
@@ -110,8 +111,8 @@ def _input_fingerprint(
 def _selection_policy_json(snapshot: SnapshotSpec, layer: LayerSelection) -> str:
     return json.dumps(
         {
-            "available_as_of": _iso(snapshot.available_as_of),
-            "ingested_through": _iso(snapshot.ingested_through),
+            "available_as_of": iso(snapshot.available_as_of),
+            "ingested_through": iso(snapshot.ingested_through),
             "scope_order": list(snapshot.scope_order),
             "restatement_policy": snapshot.restatement_policy,
             "layer": layer,
@@ -252,7 +253,7 @@ def recompute_indicators(
     if layer != "all":
         wanted: frozenset[str] = L2A_CODES if layer == "l2a" else L2B_CODES
         catalog = tuple(d for d in catalog if d.code in wanted)
-    started_at = _iso(now())
+    started_at = iso(now())
 
     try:
         rows, fingerprint = _compute_all(reader, resolver, catalog, snapshot)
@@ -261,8 +262,8 @@ def recompute_indicators(
             cursor = conn.execute(
                 _RUN_INSERT,
                 (
-                    _iso(snapshot.available_as_of),
-                    _iso(snapshot.ingested_through),
+                    iso(snapshot.available_as_of),
+                    iso(snapshot.ingested_through),
                     FORMULA_SET_VERSION,
                     ACCOUNT_MAP_VERSION,
                     _selection_policy_json(snapshot, layer),
@@ -270,12 +271,12 @@ def recompute_indicators(
                     "failed",
                     json.dumps({"error": f"{type(exc).__name__}: {exc}"}),
                     started_at,
-                    _iso(now()),
+                    iso(now()),
                 ),
             )
         return ComputeRunId(cursor.lastrowid)
 
-    created_at = _iso(now())
+    created_at = iso(now())
     ok_count = sum(1 for _, _, result, _ in rows if result.status == "ok")
     if rows and ok_count == 0:
         # Loud failure, not a silent no-op: subjects were selected and every
@@ -290,8 +291,8 @@ def recompute_indicators(
             cursor = conn.execute(
                 _RUN_INSERT,
                 (
-                    _iso(snapshot.available_as_of),
-                    _iso(snapshot.ingested_through),
+                    iso(snapshot.available_as_of),
+                    iso(snapshot.ingested_through),
                     FORMULA_SET_VERSION,
                     ACCOUNT_MAP_VERSION,
                     _selection_policy_json(snapshot, layer),
@@ -316,8 +317,8 @@ def recompute_indicators(
         cursor = conn.execute(
             _RUN_INSERT,
             (
-                _iso(snapshot.available_as_of),
-                _iso(snapshot.ingested_through),
+                iso(snapshot.available_as_of),
+                iso(snapshot.ingested_through),
                 FORMULA_SET_VERSION,
                 ACCOUNT_MAP_VERSION,
                 _selection_policy_json(snapshot, layer),

@@ -16,11 +16,11 @@ from mystock.compute.terms import (
     REASON_NEGATIVE_DENOMINATOR,
     REASON_ZERO_DENOMINATOR,
 )
-from tests.unit.formula_fixtures_b import DEFS, END_2024, RECEIPT_2024, START_2024, TRADE_DATE
-from tests.unit.formula_fixtures_b import ctx as ctx_b
-from tests.unit.formula_fixtures_b import flow as flow_b
-from tests.unit.formula_fixtures_b import mkt as mkt_b
-from tests.unit.formula_fixtures_b import obs as obs_b
+from tests.unit.formula_fixtures import DEFS, END_2024, RECEIPT_2024, START_2024, TRADE_DATE
+from tests.unit.formula_fixtures import ctx as ctx_b
+from tests.unit.formula_fixtures import flow as flow_b
+from tests.unit.formula_fixtures import mkt as mkt_b
+from tests.unit.formula_fixtures import obs as obs_b
 
 
 def test_per_hand_calculated() -> None:

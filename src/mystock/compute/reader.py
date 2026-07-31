@@ -11,33 +11,14 @@ No writes anywhere in this module - one sqlite3 connection, SELECT only.
 import calendar
 import re
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from typing import Final
 
 from mystock.compute.context import SnapshotSpec
+from mystock.compute.timestamps import iso, parse_ts
 from mystock.domain.facts import CorporationProfile, FinancialFact, MarketPoint
 from mystock.domain.identifiers import CorporationId, SecurityId
-
-_TS_FORMATS: Final = ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d", "%Y%m%d")
-
-
-def _iso(moment: datetime) -> str:
-    """Canonical ISO-8601 UTC text matching the DDL timestamp convention."""
-    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
-
-
-def _parse_ts(text: str) -> datetime:
-    """Parse a stored timestamp (ISO-8601, bare date, or YYYYMMDD) as UTC."""
-    text = text.strip()
-    for fmt in _TS_FORMATS:
-        try:
-            parsed = datetime.strptime(text, fmt)
-            return parsed.replace(tzinfo=UTC)
-        except ValueError:
-            continue
-    raise ValueError(f"unparseable timestamp: {text!r}")
-
 
 _QUARTER_LABEL_RE: Final = re.compile(r"^(\d{4})-Q([1-3])$")
 
@@ -132,14 +113,14 @@ class Layer1Reader:
         scope_rank = {scope: rank for rank, scope in enumerate(snapshot.scope_order)}
         best: dict[tuple[int, str, str], tuple[int, float, int, int]] = {}
         for filing_id, corp_id, year, report_code, scope, accepted_at, created_at in rows:
-            if _parse_ts(accepted_at).date() > as_of_date:
+            if parse_ts(accepted_at).date() > as_of_date:
                 continue  # accepted after the as-of: invisible to this run
-            if _parse_ts(created_at) > snapshot.ingested_through:
+            if parse_ts(created_at) > snapshot.ingested_through:
                 continue  # ingested after the cutoff: invisible to this run
             rank = scope_rank.get(scope, len(scope_rank))
             key = (corp_id, year, report_code)
             # min() wins: lowest scope rank, then LATEST acceptance, then highest id.
-            candidate = (rank, -_parse_ts(accepted_at).timestamp(), -filing_id, filing_id)
+            candidate = (rank, -parse_ts(accepted_at).timestamp(), -filing_id, filing_id)
             if key not in best or candidate < best[key]:
                 best[key] = candidate
         selected: dict[CorporationId, list[int]] = {}
@@ -242,7 +223,7 @@ class Layer1Reader:
         trade_date <= as_of and first_ingested_at <= ingested_through.
         """
         as_of = snapshot.available_as_of.date().isoformat()
-        through = _iso(snapshot.ingested_through)
+        through = iso(snapshot.ingested_through)
         rows = self._conn.execute(
             "SELECT rowid, security_id, trade_date, close_text, marcap_text,"
             " listed_shares_text"
