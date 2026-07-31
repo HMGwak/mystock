@@ -332,6 +332,8 @@ def _cmd_ingest_market_krx(rt: _Runtime, year_from: int, to_date: date | None) -
     Resume-safe: a (market, day) is done when its request_fingerprint exists in
     l1a_raw_file (source='krx'); already-ingested days cost zero network calls.
     Non-trading days return 0 rows and are persisted (so resume skips them).
+    Iteration is NEWEST-first (end -> start): fresh data lands first, and a
+    previously-loaded prefix is simply skipped (0 calls) when reached.
     """
     key = rt.settings.krx_api_key
     if key is None:
@@ -346,10 +348,10 @@ def _cmd_ingest_market_krx(rt: _Runtime, year_from: int, to_date: date | None) -
     fetched = skipped = normalized_rows = 0
     try:
         with KrxOpenApiClient(key.get_secret_value()) as client:
-            day = start
+            day = end
             day_index = 0
             total_days = (end - start).days + 1
-            while day <= end:
+            while day >= start:
                 day_index += 1
                 for market in MARKETS:
                     fingerprint = request_fingerprint(market, day)
@@ -370,12 +372,12 @@ def _cmd_ingest_market_krx(rt: _Runtime, year_from: int, to_date: date | None) -
                     if fetch.rows:
                         result = normalize_krx_bydd(rt.conn, raw_id, day, fetch.rows)
                         normalized_rows += result.inserted_rows + result.null_filled_rows
-                if day_index % 50 == 0 or day == end:
+                if day_index % 50 == 0 or day == start:
                     print(
                         f"krx backfill {day.isoformat()} ({day_index}/{total_days} days):"
                         f" {fetched} fetched, {skipped} skipped, {normalized_rows} rows"
                     )
-                day += timedelta(days=1)
+                day -= timedelta(days=1)
     except KrxAuthError as exc:
         print(f"KRX 인증 실패: {exc}", file=sys.stderr)
         return 2
