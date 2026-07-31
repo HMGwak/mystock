@@ -12,6 +12,11 @@ Storage rules (plan todo 9):
 - (security_id, trade_date) is append-only: duplicate observations stack,
   ``observed_at`` (+ row id as tiebreak) distinguishes them, and readers take
   the latest. l1b_market_observation is never UPDATEd.
+- OHLCV records additionally land in the WIDE l1b_price_daily table (migration
+  0003): one row per (security_id, trade_date) with open/high/low/close/volume
+  columns, INSERT OR IGNORE (first write wins, never updated). marcap /
+  listed_shares are backfilled from the newest l1b_market_observation snapshot
+  covering that (security, date) when present, else NULL.
 - Values are stored as provided: marcap is NEVER recomputed as close*shares;
   missing/unparseable/negative values become NULL, never 0. Stored text is the
   canonical Decimal form (commas/whitespace stripped, no exponent notation).
@@ -88,6 +93,10 @@ class _ParsedRow:
     listed_shares: Decimal | None
     name: str | None  # snapshot-only; used when creating an unlinked security
     market: str | None  # snapshot-only
+    open: Decimal | None = None  # ohlcv-only; wide l1b_price_daily columns
+    high: Decimal | None = None
+    low: Decimal | None = None
+    volume: Decimal | None = None
 
 
 # --- parsing / validation ------------------------------------------------------
@@ -201,8 +210,10 @@ def normalize_ohlcv(
 ) -> NormalizationResult:
     """Load one security's OHLCV records (close only) as l1b_market_observation rows.
 
-    ``code`` comes from the fetch context (OHLCV records have no code column).
-    Rows with an unparseable date or no usable close are skipped + flagged.
+    Also writes the full OHLCV row into the wide l1b_price_daily table
+    (INSERT OR IGNORE: first write wins). ``code`` comes from the fetch
+    context (OHLCV records have no code column). Rows with an unparseable
+    date or no usable close are skipped + flagged.
     """
     code = code.strip()
     if not code:
@@ -238,6 +249,12 @@ def normalize_ohlcv(
                 listed_shares=None,
                 name=None,
                 market=None,
+                open=_parse_amount(record.get("open"), code=code, field="open", flags=flags),
+                high=_parse_amount(record.get("high"), code=code, field="high", flags=flags),
+                low=_parse_amount(record.get("low"), code=code, field="low", flags=flags),
+                volume=_parse_amount(
+                    record.get("volume"), code=code, field="volume", flags=flags
+                ),
             )
         )
     return _load(
@@ -289,6 +306,9 @@ def _load(
     try:
         with conn:
             inserted, new_codes, touched = _apply_rows(conn, rows, observed_at=started_at)
+            price_daily_inserted = 0
+            if kind == "ohlcv":
+                price_daily_inserted = _apply_price_daily(conn, rows, now=started_at)
             if kind == "snapshot":
                 _refresh_listed_shares(conn, touched)
             outcome = "data" if inserted else "no_data"
@@ -296,6 +316,7 @@ def _load(
                 "kind": kind,
                 "records": record_count,
                 "inserted": inserted,
+                "price_daily_inserted": price_daily_inserted,
                 "new_securities": new_codes,
                 "flags": flags,
             }
@@ -372,6 +393,59 @@ def _apply_rows(
         )
         touched.add(security_id)
     return len(rows), new_codes, touched
+
+
+def _apply_price_daily(conn: sqlite3.Connection, rows: list[_ParsedRow], *, now: str) -> int:
+    """Insert OHLCV rows into the wide l1b_price_daily table (first write wins).
+
+    marcap/listed_shares are backfilled from the newest l1b_market_observation
+    covering the same (security, date) when a snapshot exists (today's
+    snapshot is normalized before OHLCV in the CLI flow); historical dates
+    keep NULL. amount stays NULL until a source provides it.
+    """
+    inserted = 0
+    for row in rows:
+        security_id = conn.execute(
+            "SELECT id FROM l1b_security WHERE stock_code = ?", (row.code,)
+        ).fetchone()[0]
+        snapshot = conn.execute(
+            "SELECT ("
+            " SELECT market_cap_text FROM l1b_market_observation"
+            " WHERE security_id = ? AND trade_date = ? AND market_cap_text IS NOT NULL"
+            " ORDER BY observed_at DESC, id DESC LIMIT 1"
+            " ), ("
+            " SELECT listed_shares_text FROM l1b_market_observation"
+            " WHERE security_id = ? AND trade_date = ? AND listed_shares_text IS NOT NULL"
+            " ORDER BY observed_at DESC, id DESC LIMIT 1"
+            " )",
+            (
+                security_id,
+                row.trade_date.isoformat(),
+                security_id,
+                row.trade_date.isoformat(),
+            ),
+        ).fetchone()
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO l1b_price_daily ("
+            " security_id, trade_date, open_text, high_text, low_text, close_text,"
+            " volume_text, amount_text, marcap_text, listed_shares_text, source,"
+            " first_ingested_at"
+            " ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'fdr', ?)",
+            (
+                security_id,
+                row.trade_date.isoformat(),
+                _canonical(row.open) if row.open is not None else None,
+                _canonical(row.high) if row.high is not None else None,
+                _canonical(row.low) if row.low is not None else None,
+                _canonical(row.close) if row.close is not None else None,
+                _canonical(row.volume) if row.volume is not None else None,
+                snapshot[0],
+                snapshot[1],
+                now,
+            ),
+        )
+        inserted += cursor.rowcount
+    return inserted
 
 
 def _security_id_for(

@@ -95,11 +95,21 @@ data/
 | 접두어 | 레이어 | 테이블 |
 | --- | --- | --- |
 | `l1a_` | 원본 수집 | `l1a_raw_file`, `l1a_ingestion_run`, `l1a_normalization_run` |
-| `l1b_` | 정규화 팩트 | `l1b_corporation`, `l1b_corporation_profile`, `l1b_security`, `l1b_filing`, `l1b_report_period`, `l1b_account_value`, `l1b_market_observation` |
+| `l1b_` | 정규화 팩트 | `l1b_corporation`, `l1b_corporation_profile`, `l1b_security`, `l1b_filing`, `l1b_report_period`, `l1b_account_value`, `l1b_market_observation`, `l1b_price_daily` |
 | `l2_` | 파생(계산/스크리닝) | `l2_compute_run`, `l2_indicator_value`, `l2_screen_run`, `l2_screen_result` |
 | `meta_` | 부기(메타) | `meta_api_quota_day`, `meta_schema_migration` |
 
 `mapping.db`의 `canonical_metric`은 별도 파일의 명칭 레지스트리라 접두어를 붙이지 않는다.
+
+### 일별 시세: l1b_price_daily (wide 테이블)
+
+일별 OHLCV는 **wide 구조** 테이블 `l1b_price_daily`(마이그레이션 0003)에 저장된다. 재무제표 저장소(`l1b_account_value`의 long-form)와 달리 **(security_id, trade_date)가 기본키이고 지표 하나가 컬럼 하나**다. 앞으로 새 시세 지표(예: 거래대금, 등락률)가 추가되면 **새 컬럼**으로 확장하고, 컬럼 도입 이전의 과거 행은 해당 컬럼이 NULL로 남는다(0으로 채우지 않는다).
+
+- 값은 canonical Decimal TEXT; 결측·파싱 불가 값은 NULL(절대 0 아님).
+- 삽입 규칙은 `INSERT OR IGNORE` — **최초 기록이 이기며 UPDATE는 없다**(수정 시세/정정 처리는 별도 결정 사항).
+- `open/high/low/close/volume`은 FDR OHLCV 수집분(`source='fdr'`), `amount`(거래대금)은 제공 소스가 없어 현재 NULL.
+- `marcap`/`listed_shares`는 같은 (종목, 날짜)의 `l1b_market_observation` 스냅샷이 있으면 조인으로 채워진다(당일 스냅샷분만). 과거 일자의 시총·상장주식수는 NULL이며, pykrx 등 과거 시총 소스 도입 전까지 그대로 둔다.
+- 백필: `uv run python main.py ingest market --ohlcv-from 2016` (전 종목 × 월 윈도우 순회, 원본 csv.gz 보존은 기존과 동일).
 
 ### 지표 레이어: L2a vs L2b
 

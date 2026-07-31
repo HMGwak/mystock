@@ -23,6 +23,7 @@ EXPECTED_TABLES = {
     "l1b_report_period",
     "l1b_account_value",
     "l1b_market_observation",
+    "l1b_price_daily",
     "l2_compute_run",
     "l2_indicator_value",
     "l2_screen_run",
@@ -63,19 +64,28 @@ def test_fresh_db_migrates_fully(tmp_path: Path) -> None:
     conn = connect(tmp_path / "db" / "mystock.db")
     applied = migrate(conn)
 
-    assert [f.path.name for f in applied] == ["0001_initial.sql", "0002_layer_prefixes.sql"]
+    assert [f.path.name for f in applied] == [
+        "0001_initial.sql",
+        "0002_layer_prefixes.sql",
+        "0003_price_daily.sql",
+    ]
     assert table_names(conn) == EXPECTED_TABLES
-    assert len(EXPECTED_TABLES) == 16
+    assert len(EXPECTED_TABLES) == 17
 
     # meta_schema_migration recorded each file's sha256
-    rows = conn.execute("SELECT version, name, sha256 FROM meta_schema_migration").fetchall()
-    assert len(rows) == 2
+    rows = conn.execute(
+        "SELECT version, name, sha256 FROM meta_schema_migration"
+    ).fetchall()
+    assert len(rows) == 3
     assert rows[0][0] == "0001"
     assert rows[0][1] == "initial"
     assert rows[0][2] == migrations.discover()[0].sha256
     assert rows[1][0] == "0002"
     assert rows[1][1] == "layer_prefixes"
     assert rows[1][2] == migrations.discover()[1].sha256
+    assert rows[2][0] == "0003"
+    assert rows[2][1] == "price_daily"
+    assert rows[2][2] == migrations.discover()[2].sha256
 
     # pragmas as required
     assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
@@ -91,8 +101,8 @@ def test_rerun_is_noop(tmp_path: Path) -> None:
 
     second = migrate(conn)
     assert second == []
-    # still exactly two recorded migrations, and no backup copies were made
-    assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 2
+    # still exactly three recorded migrations, and no backup copies were made
+    assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 3
     assert list(db_path.parent.glob("*.backup-*")) == []
     assert table_names(conn) == EXPECTED_TABLES
     conn.close()
@@ -122,14 +132,14 @@ def test_pending_migration_applies_and_backs_up(tmp_path: Path) -> None:
     conn = connect(db_path)
     migrate(conn, migrations_dir=dir_copy)
 
-    (dir_copy / "0003_second.sql").write_text(
+    (dir_copy / "0004_second.sql").write_text(
         "CREATE TABLE second_probe (id INTEGER PRIMARY KEY) STRICT;\n", encoding="utf-8"
     )
     applied = migrate(conn, migrations_dir=dir_copy)
 
-    assert [f.path.name for f in applied] == ["0003_second.sql"]
+    assert [f.path.name for f in applied] == ["0004_second.sql"]
     assert "second_probe" in table_names(conn)
-    assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 3
+    assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 4
     # an existing non-empty DB was backed up before applying the pending file
     backups = list(db_path.parent.glob("*.backup-*"))
     assert len(backups) == 1
@@ -142,6 +152,10 @@ def test_bookkeeping_table_renamed_by_0002(tmp_path: Path) -> None:
     shutil.copytree(migrations.MIGRATIONS_DIR, dir_copy)
     layer_prefixes = (dir_copy / "0002_layer_prefixes.sql").read_bytes()
     (dir_copy / "0002_layer_prefixes.sql").unlink()
+    # 0003 references l1b_security, which only exists after the 0002 renames;
+    # stage it out for the pre-0002 phase and restore it afterwards.
+    price_daily = (dir_copy / "0003_price_daily.sql").read_bytes()
+    (dir_copy / "0003_price_daily.sql").unlink()
 
     conn = connect(tmp_path / "db" / "mystock.db")
     migrate(conn, migrations_dir=dir_copy)
@@ -150,16 +164,92 @@ def test_bookkeeping_table_renamed_by_0002(tmp_path: Path) -> None:
     assert "raw_file" in table_names(conn)
 
     (dir_copy / "0002_layer_prefixes.sql").write_bytes(layer_prefixes)
+    (dir_copy / "0003_price_daily.sql").write_bytes(price_daily)
     applied = migrate(conn, migrations_dir=dir_copy)
 
-    assert [f.path.name for f in applied] == ["0002_layer_prefixes.sql"]
+    assert [f.path.name for f in applied] == ["0002_layer_prefixes.sql", "0003_price_daily.sql"]
     assert table_names(conn) == EXPECTED_TABLES
-    # both rows now live under the new bookkeeping name; old name is gone
+    # all rows now live under the new bookkeeping name; old name is gone
     versions = [
         row[0] for row in conn.execute("SELECT version FROM meta_schema_migration ORDER BY version")
     ]
-    assert versions == ["0001", "0002"]
+    assert versions == ["0001", "0002", "0003"]
     assert "schema_migration" not in table_names(conn)
+    conn.close()
+
+
+def test_0003_applies_on_0002_db_and_is_immutable(tmp_path: Path) -> None:
+    """A DB at 0002 applies 0003 cleanly; tampering with 0003 is refused."""
+    dir_copy = tmp_path / "migrations"
+    shutil.copytree(migrations.MIGRATIONS_DIR, dir_copy)
+    price_daily = (dir_copy / "0003_price_daily.sql").read_bytes()
+    (dir_copy / "0003_price_daily.sql").unlink()
+
+    db_path = tmp_path / "db" / "mystock.db"
+    conn = connect(db_path)
+    migrate(conn, migrations_dir=dir_copy)
+    assert "l1b_price_daily" not in table_names(conn)
+
+    (dir_copy / "0003_price_daily.sql").write_bytes(price_daily)
+    applied = migrate(conn, migrations_dir=dir_copy)
+    assert [f.path.name for f in applied] == ["0003_price_daily.sql"]
+    assert "l1b_price_daily" in table_names(conn)
+    # PK + trade_date index exist
+    indexes = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='l1b_price_daily'"
+        )
+    }
+    assert "ix_l1b_price_daily_trade_date" in indexes
+    # an existing non-empty DB was backed up before applying
+    assert len(list(db_path.parent.glob("*.backup-*"))) == 1
+
+    # rerun is a no-op; tampering with the applied file is refused
+    assert migrate(conn, migrations_dir=dir_copy) == []
+    target = dir_copy / "0003_price_daily.sql"
+    target.write_text(target.read_text(encoding="utf-8") + "\n-- tampered\n", encoding="utf-8")
+    with pytest.raises(MigrationError, match="checksum changed"):
+        migrate(conn, migrations_dir=dir_copy)
+    conn.close()
+
+
+def test_price_daily_first_write_wins(tmp_path: Path) -> None:
+    """INSERT OR IGNORE: the PK rejects duplicates and the first row survives."""
+    conn = connect(tmp_path / "db" / "mystock.db")
+    migrate(conn)
+    conn.execute(
+        "INSERT INTO l1b_security (id, corporation_id, stock_code, security_name, created_at)"
+        " VALUES (1, NULL, '005930', '삼성전자', '2026-07-31T00:00:00.000Z')"
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO l1b_price_daily ("
+        " security_id, trade_date, open_text, high_text, low_text, close_text, volume_text,"
+        " amount_text, marcap_text, listed_shares_text, source, first_ingested_at"
+        " ) VALUES (1, '2026-07-30', '70000', '71000', '69000', '70500', '12345678',"
+        " NULL, NULL, NULL, 'fdr', '2026-07-31T00:00:00.000Z')"
+    )
+    cursor = conn.execute(
+        "INSERT OR IGNORE INTO l1b_price_daily ("
+        " security_id, trade_date, close_text, source, first_ingested_at"
+        " ) VALUES (1, '2026-07-30', '99999', 'fdr', '2026-07-31T01:00:00.000Z')"
+    )
+    assert cursor.rowcount == 0
+    row = conn.execute(
+        "SELECT open_text, close_text, volume_text, amount_text, marcap_text,"
+        " listed_shares_text, source, first_ingested_at FROM l1b_price_daily"
+        " WHERE security_id = 1 AND trade_date = '2026-07-30'"
+    ).fetchone()
+    assert row == (
+        "70000",
+        "70500",
+        "12345678",
+        None,
+        None,
+        None,
+        "fdr",
+        "2026-07-31T00:00:00.000Z",
+    )
     conn.close()
 
 

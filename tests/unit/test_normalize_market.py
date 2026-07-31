@@ -329,6 +329,87 @@ def test_ohlcv_fixture_rows_store_close_only(db_conn, tmp_path: Path) -> None:
     assert security_row(db_conn, "005930")[4] is None
 
 
+def price_daily_rows(conn, security_id: int) -> list[tuple]:
+    return conn.execute(
+        "SELECT trade_date, open_text, high_text, low_text, close_text, volume_text,"
+        " amount_text, marcap_text, listed_shares_text, source, first_ingested_at"
+        " FROM l1b_price_daily WHERE security_id = ? ORDER BY trade_date",
+        (security_id,),
+    ).fetchall()
+
+
+def test_ohlcv_fixture_populates_wide_price_daily(db_conn, tmp_path: Path) -> None:
+    sid = seed_security(db_conn, "005930", name="삼성전자")
+    raw_id = make_raw_file(db_conn, tmp_path, "ohlcv:005930:2026-07")
+
+    result = normalize_ohlcv(db_conn, raw_id, "005930", load_ohlcv_records(), clock=Clock())
+
+    assert result.outcome == "data"
+    rows = price_daily_rows(db_conn, sid)
+    assert [r[0] for r in rows] == ["2026-07-01", "2026-07-02", "2026-07-03"]
+    # open / high / low / close / volume all populated from the fixture
+    assert rows[0][1:6] == ("334500", "339000", "311500", "314500", "24968382")
+    assert rows[1][1:6] == ("290000", "304000", "281500", "286000", "38905074")
+    assert rows[2][1:6] == ("288500", "313000", "283500", "309500", "31520538")
+    # amount/marcap/listed_shares stay NULL (no snapshot coverage); source is fdr
+    assert all(r[6] is None and r[7] is None and r[8] is None for r in rows)
+    assert all(r[9] == "fdr" for r in rows)
+    assert all(r[10] == T0 for r in rows)
+
+
+def test_ohlcv_wide_first_write_wins_across_files(db_conn, tmp_path: Path) -> None:
+    """A second raw covering the same dates never overwrites l1b_price_daily."""
+    sid = seed_security(db_conn, "005930")
+    first_id = make_raw_file(db_conn, tmp_path, "ohlcv:005930:2026-07", name="a.csv.gz")
+    normalize_ohlcv(
+        db_conn,
+        first_id,
+        "005930",
+        [{"date": "2026-07-01", "open": "1", "high": "2", "low": "3",
+          "close": "100", "volume": "10"}],
+        clock=Clock(),
+    )
+    second_id = make_raw_file(db_conn, tmp_path, "ohlcv:005930:2026-07b", name="b.csv.gz")
+    result = normalize_ohlcv(
+        db_conn,
+        second_id,
+        "005930",
+        [{"date": "2026-07-01", "open": "9", "high": "9", "low": "9",
+          "close": "999", "volume": "99"}],
+        clock=Clock(),
+    )
+
+    assert result.outcome == "data"  # observation appended; wide row ignored
+    rows = price_daily_rows(db_conn, sid)
+    assert len(rows) == 1
+    assert rows[0][1:6] == ("1", "2", "3", "100", "10")  # first write survived
+
+
+def test_ohlcv_wide_marcap_join_fills_snapshot_dates_only(db_conn, tmp_path: Path) -> None:
+    """Snapshot-covered dates get marcap/shares; older dates stay NULL."""
+    sid = seed_security(db_conn, "005930", name="삼성전자")
+    snap_id = make_raw_file(db_conn, tmp_path, "marcap:2026-07-03", name="snap.csv.gz")
+    normalize_snapshot(
+        db_conn,
+        snap_id,
+        date(2026, 7, 3),
+        [snapshot_record("005930", close="309500", marcap="1847000000000000",
+                         stocks="5969782550")],
+        clock=Clock(),
+    )
+    raw_id = make_raw_file(db_conn, tmp_path, "ohlcv:005930:2026-07", name="ohlcv.csv.gz")
+
+    normalize_ohlcv(db_conn, raw_id, "005930", load_ohlcv_records(), clock=Clock())
+
+    rows = {r[0]: r for r in price_daily_rows(db_conn, sid)}
+    # 2026-07-03 is covered by the snapshot: marcap + listed shares backfilled
+    assert rows["2026-07-03"][7] == "1847000000000000"
+    assert rows["2026-07-03"][8] == "5969782550"
+    # older dates have no snapshot coverage: NULL
+    assert rows["2026-07-01"][7] is None and rows["2026-07-01"][8] is None
+    assert rows["2026-07-02"][7] is None and rows["2026-07-02"][8] is None
+
+
 def test_ohlcv_bad_date_skipped(db_conn, tmp_path: Path) -> None:
     seed_security(db_conn, "005930")
     raw_id = make_raw_file(db_conn, tmp_path, "ohlcv:005930:2026-07")
