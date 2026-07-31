@@ -680,9 +680,9 @@ def bootstrap_dart(
 
     Targets: corporations that have a security (stock_code) AND a
     l1b_corporation_profile with corp_class in (Y, K). The cartesian product
-    targets x years x reprt_codes is iterated in a fixed (corp, year, reprt)
-    order, each slot via :func:`ingest_dart_report` (CFS first, OFS fallback
-    on 013); list.json is never called.
+    targets x years x reprt_codes is iterated newest-year-first (year DESC,
+    then corp, then reprt), each slot via :func:`ingest_dart_report` (CFS
+    first, OFS fallback on 013); list.json is never called.
 
     Resume model: NO separate state file. A slot counts as collected iff
     l1a_raw_file already holds its CFS raw with vendor status 000, or any OFS raw
@@ -884,8 +884,8 @@ def _uncollected_slots(
         if vendor_status == VENDOR_STATUS_OK:
             data_fingerprints.add(fingerprint)
     pending: list[tuple[str, int, str]] = []
-    for corp_code in targets:
-        for year in years:
+    for year in sorted(years, reverse=True):
+        for corp_code in targets:
             base = {"corp_code": corp_code, "bsns_year": str(year)}
             for reprt_code in reprt_codes:
                 cfs = request_fingerprint({**base, "reprt_code": reprt_code, "fs_div": "CFS"})

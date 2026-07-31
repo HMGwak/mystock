@@ -378,24 +378,25 @@ def test_quota_hit_mid_ofs_fallback_resumes_without_duplicate_cfs_call(
     db_conn: sqlite3.Connection, tmp_path: Path
 ) -> None:
     router = BootstrapRouter()
-    # Targets iterate corp_code order; slot 17 is corp 3's first (2024, 11013).
+    # Year-DESC order: 2025 slots (5 corps x 4 reprt = 20) first, then 2024;
+    # corp 3's (2024, 11013) is slot 29.
     fallback_slot = (TARGET_CORPS[2], "2024", "11013")
     router.cfs_no_data_slots.add(fallback_slot)
 
-    # Budget 17: 16 slots complete, slot 17 stores its CFS 013 raw and then
+    # Budget 29: 28 slots complete, slot 29 stores its CFS 013 raw and then
     # dies on the OFS budget reserve - interrupted mid-fallback.
-    result = _run_bootstrap(db_conn, tmp_path, router, budget=17)
+    result = _run_bootstrap(db_conn, tmp_path, router, budget=29)
 
     assert result.quota_exhausted
-    assert result.completed == 16
-    assert db_conn.execute("SELECT COUNT(*) FROM l1a_raw_file").fetchone()[0] == 17
+    assert result.completed == 28
+    assert db_conn.execute("SELECT COUNT(*) FROM l1a_raw_file").fetchone()[0] == 29
 
     next_day = FIXED_DAY + timedelta(days=1)
     resumed = _run_bootstrap(db_conn, tmp_path, router, budget=100, today=next_day)
 
     assert resumed.remaining == 0
-    assert resumed.completed == SLOT_COUNT - 16
-    assert resumed.fetched == SLOT_COUNT - 16  # 23 fresh slots + 1 OFS leg
+    assert resumed.completed == SLOT_COUNT - 28
+    assert resumed.fetched == SLOT_COUNT - 28  # 11 fresh slots + 1 OFS leg
     assert resumed.cached == 1  # the interrupted slot's CFS replayed from cache
     counts = Counter(_slot_tuples(router))
     # 40 CFS requests + 1 OFS request, all distinct: no duplicate anywhere.
