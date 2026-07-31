@@ -81,3 +81,20 @@
   - `db/storage/paths.py:stored_path_text` 가 `data_root` 밖의 절대경로를 저장하지 않고 거부하도록 변경. `data_root=None` 은 테스트 전용 예외.
   - 삭제 전 DB 백업: `data/db/mystock.db.pre-fdr-purge-*`.
 - **하지 않은 것**: `l1a_raw_file.file_path` 에 CHECK 제약 추가. SQLite 는 제약 추가에 테이블 재구축이 필요한데, `l1a_normalization_run` 이 FK 로 참조 중이고 `apply_schema` 는 각 파일을 트랜잭션 안에서 실행해 `PRAGMA foreign_keys` 를 끌 수 없다. 보증은 코드에 둔다.
+
+---
+
+## [2026-08-01] 07. l1b_price_daily 잔존 FDR 행 삭제, source 기본값 정정
+
+- **결정 (Decision)**: 지난 FDR 삭제(06)에서 놓친 `l1b_price_daily.source='fdr'` 136행과 그걸 참조하던 L2 지표값을 삭제. 스키마 0007 로 `source` 컬럼의 DDL 기본값을 `'fdr'`(죽은 값) → `'krx'` 로 정정.
+- **이유 (Why)**:
+  - `normalize_krx_bydd` 의 NULL-fill 규칙(기존 행을 덮어쓰지 않음) 때문에 KRX 가 아직 안 채운 (종목,날짜) 자리에 FDR 행이 남아 있었다.
+  - `source` 컬럼 기본값이 여전히 `'fdr'` 로 박혀 있었다. 코드는 항상 `'krx'` 를 명시해 죽은 값이었지만 재발 여지를 없앤다.
+- **검증**:
+  - KRX 원본 vs DB 전수 대조: 샘플 8개 파일 3,987행 값 완전 일치. 정규화 안 된 2,544개 원본 파일은 전량 빈 응답(휴장일) - 정상 스킵.
+  - 삭제 전 fdr rowid ↔ L2 지표값의 `input_refs_json.price_daily_rowids` 를 JSON 파싱으로 정확히 대조 (문자열 LIKE 매칭은 오탐이 커서 배제) - 136행, 4건 확정.
+- **변경 사항 (What Changed)**:
+  - `l1b_price_daily` 136행, `l2_indicator_value` 4건 삭제 (정확한 rowid 대조 후, 스키마 파일이 아닌 별도 트랜잭션으로 실행 - SQL 문자열 패턴매칭은 AND/OR 우선순위 버그를 낼 수 있어 배제).
+  - 스키마 0007: `l1b_price_daily` 재구축 (FK 참조 없어 안전), `source DEFAULT 'krx'`.
+  - `VACUUM` 으로 재구축 두 번(0006, 0007) 이 남긴 여유 페이지 정리. 1.6GB -> 1.5GB (FDR 삭제분 반영).
+  - `apply_schema` 의 내장 pre-migration 백업(`*.backup-*`)은 실행마다 자동 생성됨 - 매번 삭제 필요.
