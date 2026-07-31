@@ -306,6 +306,7 @@ def _ingest_market_snapshot(rt: _Runtime, client: FdrClient, day: date) -> str:
         fetch,
         file_path=snapshot_file_path(rt.settings.l1_market_snapshots_dir, day),
         kind="snapshot",
+        data_root=rt.settings.data_root,
     )
     result = normalize_snapshot(rt.conn, raw_id, day, fetch.records)
     return (
@@ -341,6 +342,7 @@ def _cmd_ingest_market(args: argparse.Namespace) -> int:
                             rt.settings.l1_market_ohlcv_dir, code, window_start
                         ),
                         kind="ohlcv",
+                        data_root=rt.settings.data_root,
                     )
                     normalize_ohlcv(rt.conn, raw_id, code, fetch.records)
                 except MarketSourceError as exc:
