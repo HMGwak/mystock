@@ -21,15 +21,16 @@ def test_fresh_db_migrates_fully(tmp_path: Path) -> None:
         "0003_price_daily.sql",
         "0004_krx_source.sql",
         "0005_quota_unlimited.sql",
+        "0006_drop_market_observation.sql",
     ]
     assert table_names(conn) == EXPECTED_TABLES
-    assert len(EXPECTED_TABLES) == 17
+    assert len(EXPECTED_TABLES) == 16
 
     # meta_schema_migration recorded each file's sha256
     rows = conn.execute(
         "SELECT version, name, sha256 FROM meta_schema_migration"
     ).fetchall()
-    assert len(rows) == 5
+    assert len(rows) == 6
     assert rows[0][0] == "0001"
     assert rows[0][1] == "initial"
     assert rows[0][2] == schema.discover()[0].sha256
@@ -45,6 +46,9 @@ def test_fresh_db_migrates_fully(tmp_path: Path) -> None:
     assert rows[4][0] == "0005"
     assert rows[4][1] == "quota_unlimited"
     assert rows[4][2] == schema.discover()[4].sha256
+    assert rows[5][0] == "0006"
+    assert rows[5][1] == "drop_market_observation"
+    assert rows[5][2] == schema.discover()[5].sha256
 
     # pragmas as required
     assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
@@ -61,7 +65,7 @@ def test_rerun_is_noop(tmp_path: Path) -> None:
     second = apply_schema(conn)
     assert second == []
     # still exactly four recorded migrations, and no backup copies were made
-    assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 5
+    assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 6
     assert list(db_path.parent.glob("*.backup-*")) == []
     assert table_names(conn) == EXPECTED_TABLES
     conn.close()
@@ -91,14 +95,14 @@ def test_pending_migration_applies_and_backs_up(tmp_path: Path) -> None:
     conn = connect(db_path)
     apply_schema(conn, schema_dir=dir_copy)
 
-    (dir_copy / "0006_second.sql").write_text(
+    (dir_copy / "0007_second.sql").write_text(
         "CREATE TABLE second_probe (id INTEGER PRIMARY KEY) STRICT;\n", encoding="utf-8"
     )
     applied = apply_schema(conn, schema_dir=dir_copy)
 
-    assert [f.path.name for f in applied] == ["0006_second.sql"]
+    assert [f.path.name for f in applied] == ["0007_second.sql"]
     assert "second_probe" in table_names(conn)
-    assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 6
+    assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 7
     # an existing non-empty DB was backed up before applying the pending file
     backups = list(db_path.parent.glob("*.backup-*"))
     assert len(backups) == 1
@@ -120,6 +124,8 @@ def test_pre_0002_db_migrates_bookkeeping_table_rename(tmp_path: Path) -> None:
     (dir_copy / "0004_krx_source.sql").unlink()
     quota_unlimited = (dir_copy / "0005_quota_unlimited.sql").read_bytes()
     (dir_copy / "0005_quota_unlimited.sql").unlink()
+    drop_market_obs = (dir_copy / "0006_drop_market_observation.sql").read_bytes()
+    (dir_copy / "0006_drop_market_observation.sql").unlink()
 
     conn = connect(tmp_path / "db" / "mystock.db")
     apply_schema(conn, schema_dir=dir_copy)
@@ -131,6 +137,7 @@ def test_pre_0002_db_migrates_bookkeeping_table_rename(tmp_path: Path) -> None:
     (dir_copy / "0003_price_daily.sql").write_bytes(price_daily)
     (dir_copy / "0004_krx_source.sql").write_bytes(krx_source)
     (dir_copy / "0005_quota_unlimited.sql").write_bytes(quota_unlimited)
+    (dir_copy / "0006_drop_market_observation.sql").write_bytes(drop_market_obs)
     applied = apply_schema(conn, schema_dir=dir_copy)
 
     assert [f.path.name for f in applied] == [
@@ -138,13 +145,14 @@ def test_pre_0002_db_migrates_bookkeeping_table_rename(tmp_path: Path) -> None:
         "0003_price_daily.sql",
         "0004_krx_source.sql",
         "0005_quota_unlimited.sql",
+        "0006_drop_market_observation.sql",
     ]
     assert table_names(conn) == EXPECTED_TABLES
     # all rows now live under the new bookkeeping name; old name is gone
     versions = [
         row[0] for row in conn.execute("SELECT version FROM meta_schema_migration ORDER BY version")
     ]
-    assert versions == ["0001", "0002", "0003", "0004", "0005"]
+    assert versions == ["0001", "0002", "0003", "0004", "0005", "0006"]
     assert "schema_migration" not in table_names(conn)
     conn.close()
 

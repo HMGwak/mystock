@@ -36,7 +36,6 @@ EXPECTED_TABLES = {
     "l1b_filing",
     "l1b_report_period",
     "l1b_account_value",
-    "l1b_market_observation",
     "l1b_price_daily",
     "l2_compute_run",
     "l2_indicator_value",

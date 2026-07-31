@@ -63,3 +63,21 @@
   - `ingestion/market.py` (FDR 수집기) 및 `normalize_market.py` 삭제.
   - `pyproject.toml`에서 `finance-datareader`, `pandas` 의존성 제거.
   - 가치 지표(`price_to_*`) 및 유니버스 시세 팩트 입력 소스를 `l1b_price_daily`로 배선 변경.
+
+---
+
+## [2026-08-01] 06. FDR 잔존 데이터 전면 삭제 및 상대경로 강제
+
+- **결정 (Decision)**: FinanceDataReader(FDR) 로 수집·정규화된 데이터를 원본 파일부터 L2 산출물까지 전부 제거하고, `l1b_market_observation` 테이블을 스키마 0006 으로 DROP. `l1a_raw_file.file_path` 는 코드 차원에서 상대경로만 기록하도록 강제.
+- **이유 (Why)**:
+  - 시세는 KRX 가 전면 대체하며, 지표도 KRX 기준으로 재산출할 예정이라 FDR 유래 데이터를 보존할 이유가 없다.
+  - `l1b_market_observation` 은 읽는 코드가 없고 FK 참조도 없는 사실상 고아 테이블이었다.
+  - 절대경로로 기록된 행이 1건 있었다. DB 를 다른 머신·체크아웃으로 옮기면 깨진다.
+- **변경 사항 (What Changed)**:
+  - 원본 파일 `data/l1_raw/market/{ohlcv,snapshots}/` 10개 삭제.
+  - `l1a_raw_file` 9행, `l1a_ingestion_run` 9행, `l1a_normalization_run` 해당 행, `l1b_market_observation` 5,880행, FDR 유래 `l2_indicator_value` 162건 삭제.
+  - `l1a_raw_file` 은 `no_delete` 트리거로 삭제가 금지돼 있다(append-only 설계). 소스 폐기라는 의도적 예외로 트리거를 내렸다가 같은 트랜잭션에서 복구했다.
+  - 스키마 0006: `DROP TABLE l1b_market_observation`.
+  - `db/storage/paths.py:stored_path_text` 가 `data_root` 밖의 절대경로를 저장하지 않고 거부하도록 변경. `data_root=None` 은 테스트 전용 예외.
+  - 삭제 전 DB 백업: `data/db/mystock.db.pre-fdr-purge-*`.
+- **하지 않은 것**: `l1a_raw_file.file_path` 에 CHECK 제약 추가. SQLite 는 제약 추가에 테이블 재구축이 필요한데, `l1a_normalization_run` 이 FK 로 참조 중이고 `apply_schema` 는 각 파일을 트랜잭션 안에서 실행해 `PRAGMA foreign_keys` 를 끌 수 없다. 보증은 코드에 둔다.

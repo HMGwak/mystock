@@ -1,14 +1,14 @@
 """Unit coverage for universe composition rules (plan todo 15).
 
 Fixture DB is built with direct SQL inserts into l1b_corporation /
-l1b_corporation_profile / security / l1b_market_observation - the builder reads L1
+l1b_corporation_profile / security / l1b_price_daily - the builder reads L1
 only, so L1 fixtures are the honest boundary.
 
 Scenarios:
 - preferred-share rule table: FDR Name '우'/'우B'/'우(전환)' variants, Dept
   containing '우선주', code suffixes {5,7,9,K,L,M,N}; 005930 kept, 005935 dropped
 - market rule: KOSPI/KOSDAQ only, corp_class fallback when Market is NULL
-- snapshot rule: absent from latest snapshot -> excluded (delisted/suspended)
+- price rule: absent from the latest price_daily date -> excluded (delisted/suspended)
 - financial separation: KSIC 64-66 excluded from the default universe
 - every exclusion carries an explicit reason (no implicit drops)
 - malformed input: missing Name/Dept fields, empty snapshot table

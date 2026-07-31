@@ -109,7 +109,7 @@ DDL 변경은 `src/mystock/db/storage/schema_versions/NNNN_*.sql` 에 **새 파�
 - 키: `.env` 의 `KRX_API_KEY`. 엔드포인트 `sto/stk_bydd_trd`(KOSPI), `sto/ksq_bydd_trd`(KOSDAQ), `basDd=YYYYMMDD`.
 - 백필: `uv run mystock ingest market --krx-from 2016 [--krx-to D]`. 재개 안전(fingerprint).
 - 원본: `data/l1_raw/market/krx_openapi/<MARKET>_<yyyymmdd>.json.gz`.
-- L2 가치 지표·유니버스 “최신 호가”는 이 테이블을 읽는다 (`l1b_market_observation` 은 레거시, 신규 write 없음).
+- L2 가치 지표·유니버스 “최신 호가”는 이 테이블(`l1b_price_daily`)을 읽는다. FDR 시절의 `l1b_market_observation` 은 스키마 0006 에서 제거됐다.
 
 ### 지표 레이어 및 시스템 구조
 
