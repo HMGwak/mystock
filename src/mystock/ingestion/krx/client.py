@@ -1,4 +1,4 @@
-"""KRX OpenAPI adapter: per-day, per-market trading data (official, key-based).
+"""KRX OpenAPI client and response types.
 
 Endpoints (verified 2026-07-31 against the live service):
 - GET https://data-dbg.krx.co.kr/svc/apis/sto/stk_bydd_trd  (KOSPI)
@@ -235,7 +235,10 @@ def persist_krx_fetch(
     except Exception:
         file_path.unlink(missing_ok=True)
         raise
-    return RawFileId(cursor.lastrowid)
+    row_id = cursor.lastrowid
+    if row_id is None:
+        raise KrxApiError("SQLite did not return a raw_file id")
+    return RawFileId(row_id)
 
 
 def ingested_fingerprints(conn: sqlite3.Connection) -> set[str]:

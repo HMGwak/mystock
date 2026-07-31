@@ -42,7 +42,7 @@ uv run python -m mystock <command>
 | `mystock update` | 증분 수집: corplist 갱신 + 최근 7일 공시 discovery + 신규/정정분 수집 + 오늘 시세. 일일 갱신용 |
 | `mystock compute [--as-of TS]` | 지표 전체 재계산(compute_run 발행). `--as-of 2025-12-31` 지정 시 그 시각 이후 접수된 공시는 제외(포인트-인-타임) |
 | `mystock screen [--spec S] [--top N] [--export PATH.csv]` | 최신 compute_run에 스코어카드 적용. 기본 `--spec default_balanced --top 20`. `--export result.csv`로 CSV 저장 |
-| `mystock status` | 오늘 DART 쿼터 잔량, 수집 커버리지 %, 최근 ingestion/compute/screen run 요약 |
+| `mystock status` | DART 수집 커버리지 %, 최근 ingestion/compute/screen run 요약 |
 
 각 명령은 `--help`로 옵션 상세를 확인할 수 있다. 종료 코드: 0 성공, 2 사용법/상태 오류(예: compute 전 screen 실행).
 
@@ -66,7 +66,7 @@ uv run mystock update && uv run mystock compute && uv run mystock screen
 
 ## 4. API 쿼터 안내
 
-- DART 일일 한도: 20,000콜. 앱 예산: **19,500콜/일 (KST 자정 기준 리셋)** — 여유분 500콜을 남기고 스스로 멈춘다.
+- DART 일일 한도는 OpenDART가 관리한다. 앱은 로컬 상한 없이 호출하고, 한도에 닿으면 DART 020 응답으로 깨끗하게 정지한다 (KST 자정 리셋, 재실행하면 이어짐).
 - 예산 소진 시 `일일 API 쿼터 소진: ... (내일 재실행하면 이어서 진행됩니다)` 메시지와 함께 **정상 종료(exit 0)**. 이미 수집된 부분은 전부 저장된다.
 - 재개: 아무 조치 없이 다음 날 같은 명령을 다시 실행하면 된다. 수집 여부는 DB의 요청 지문(fingerprint)으로 판단하므로 중복 호출이 없다.
 - 현재 잔량은 `mystock status`의 `quota (DART)` 항목에서 확인.

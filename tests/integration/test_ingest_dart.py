@@ -11,9 +11,8 @@ import pytest
 from pydantic import SecretStr
 
 from mystock.config import Settings
-from mystock.ingestion.dart import DartClient, RawFileStore
-from mystock.ingestion.normalize_dart import FinancialNormalizeError
-from mystock.ingestion.service import ingest_dart_report
+from mystock.ingestion.dart import DartClient, RawFileStore, ingest_dart_report
+from mystock.ingestion.dart.normalize import FinancialNormalizeError
 from mystock.storage.database import connect
 from mystock.storage.migrations import migrate
 

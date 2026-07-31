@@ -21,7 +21,6 @@ import pytest
 
 from mystock.config import Settings
 from mystock.ingestion.dart import (
-    CallBudget,
     CompanyIngestResult,
     CompanyParseError,
     CorplistParseError,
@@ -167,10 +166,8 @@ def company_body(corp_cls: str = "Y", induty_code: str = "26499", acc_mt: str = 
     ).encode("utf-8")
 
 
-def make_settings(tmp_path: Path, budget: int = 19_500) -> Settings:
-    return Settings(
-        dart_api_key=API_KEY, data_root=tmp_path / "data", daily_api_budget=budget
-    )
+def make_settings(tmp_path: Path) -> Settings:
+    return Settings(dart_api_key=API_KEY, data_root=tmp_path / "data")
 
 
 @pytest.fixture
@@ -359,60 +356,6 @@ def test_timeouts_are_configured() -> None:
 def test_client_rejects_blank_key() -> None:
     with pytest.raises(ValueError, match="non-empty"):
         DartClient("   ")
-
-
-# ------------------------------------------------------------- CallBudget
-
-
-def test_budget_reserve_then_exhaustion() -> None:
-    conn = connect(":memory:")
-    migrate(conn)
-    today = [FIXED_DAY]
-    budget = CallBudget(conn, "dart", daily_budget=2, today=lambda: today[0])
-
-    assert budget.reserve(1) == 1  # remaining after reserve
-    assert budget.reserve(1) == 0
-    with pytest.raises(QuotaExhausted):
-        budget.reserve(1)
-
-    row = conn.execute(
-        "SELECT reserved_calls, hard_limit FROM meta_api_quota_day WHERE source = 'dart'"
-    ).fetchone()
-    assert row == (2, 2)
-    assert budget.remaining() == 0
-    conn.close()
-
-
-def test_budget_rolls_over_at_new_kst_date() -> None:
-    conn = connect(":memory:")
-    migrate(conn)
-    today = [FIXED_DAY]
-    budget = CallBudget(conn, "dart", daily_budget=2, today=lambda: today[0])
-    budget.reserve(2)
-
-    today[0] = date(2026, 7, 31)
-    budget.reserve(1)  # new day: fresh allowance
-
-    rows = conn.execute(
-        "SELECT quota_date, reserved_calls FROM meta_api_quota_day ORDER BY quota_date"
-    ).fetchall()
-    assert rows == [("2026-07-30", 2), ("2026-07-31", 1)]
-    conn.close()
-
-
-def test_budget_rejects_invalid_config() -> None:
-    conn = connect(":memory:")
-    migrate(conn)
-    with pytest.raises(ValueError, match="positive"):
-        CallBudget(conn, "dart", daily_budget=0)
-    with pytest.raises(ValueError, match="hard limit"):
-        CallBudget(conn, "dart", daily_budget=20_001)
-    conn.close()
-
-
-def test_budget_default_matches_settings(tmp_path: Path) -> None:
-    settings = make_settings(tmp_path)
-    assert settings.daily_api_budget == 19_500  # headroom under the 20k vendor limit
 
 
 # ----------------------------------------------------------- RawFileStore
@@ -618,8 +561,7 @@ def test_corplist_rerun_uses_cache_without_second_network_call(conn, tmp_path: P
     assert second.from_cache is True
     assert second.raw_file_id == first.raw_file_id
     assert conn.execute("SELECT COUNT(*) FROM l1b_corporation").fetchone()[0] == 3
-    # only one budget call was ever reserved
-    assert conn.execute("SELECT reserved_calls FROM meta_api_quota_day").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM meta_api_quota_day").fetchone()[0] == 0
 
 
 def test_corplist_corrupt_zip_preserves_raw_and_records_error(conn, tmp_path: Path) -> None:
@@ -652,8 +594,8 @@ def test_corplist_vendor_020_aborts_without_raw(conn, tmp_path: Path) -> None:
 # -------------------------------------------------------- company ingest
 
 
-def _company_setup(conn, tmp_path: Path, bodies: dict[str, bytes], budget: int = 19_500):
-    settings = make_settings(tmp_path, budget=budget)
+def _company_setup(conn, tmp_path: Path, bodies: dict[str, bytes]):
+    settings = make_settings(tmp_path)
     router = company_router(bodies)
     client = make_client(router)
     store = RawFileStore(conn)
@@ -697,8 +639,7 @@ def test_company_ingest_loads_profiles_and_preserves_raw(conn, tmp_path: Path) -
         assert row[1] == "gzip"
         assert API_KEY not in row[2]
 
-    # budget consumed: one reserved call per fetched profile
-    assert conn.execute("SELECT reserved_calls FROM meta_api_quota_day").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM meta_api_quota_day").fetchone()[0] == 0
     assert (
         conn.execute("SELECT outcome FROM l1a_ingestion_run WHERE kind = 'company'").fetchone()[0]
         == "complete"
@@ -721,7 +662,7 @@ def test_company_rerun_uses_cache_without_new_network_calls(conn, tmp_path: Path
     assert second.fetched == 0 and second.cached == 2
     assert second.profiles_upserted == 2  # idempotent re-normalization from stored bytes
     assert conn.execute("SELECT COUNT(*) FROM l1b_corporation_profile").fetchone()[0] == 2
-    assert conn.execute("SELECT reserved_calls FROM meta_api_quota_day").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM meta_api_quota_day").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM l1a_normalization_run").fetchone()[0] == 2
 
 
@@ -749,7 +690,7 @@ def test_company_013_records_no_data_and_continues(conn, tmp_path: Path) -> None
     assert path_013.exists()
 
 
-def test_company_budget_exhaustion_blocks_before_any_network_call(conn, tmp_path: Path) -> None:
+def test_stale_local_quota_row_does_not_block_network_call(conn, tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
     seed_corporation(conn, "00126380", "삼성전자(주)", "005930")
     conn.execute(
@@ -761,28 +702,29 @@ def test_company_budget_exhaustion_blocks_before_any_network_call(conn, tmp_path
     client = make_client(router)
     store = RawFileStore(conn)
 
-    result = ingest_company_profiles(conn, client, store, settings, today=FIXED_DAY)
+    result = ingest_company_profiles(conn, client, store, settings)
 
-    assert result.quota_exhausted is True
-    assert result.fetched == 0
-    assert router.requests == []  # blocked BEFORE the network
+    assert result.quota_exhausted is False
+    assert result.fetched == 1
+    assert len(router.requests) == 1
     assert (
         conn.execute("SELECT outcome FROM l1a_ingestion_run WHERE kind = 'company'").fetchone()[0]
-        == "quota_exhausted"
+        == "complete"
     )
 
 
-def test_company_loop_stops_cleanly_when_budget_runs_out_mid_run(conn, tmp_path: Path) -> None:
+def test_company_loop_stops_cleanly_on_vendor_020(conn, tmp_path: Path) -> None:
     seed_corporation(conn, "00126380", "삼성전자(주)", "005930")
     seed_corporation(conn, "00164779", "에스케이하이닉스(주)", "000660")
-    bodies = {"00126380": company_body(), "00164779": company_body("K")}
-    settings, router, client, store = _company_setup(conn, tmp_path, bodies, budget=1)
+    vendor_quota = json.dumps({"status": "020", "message": "사용한도 초과"}).encode()
+    bodies = {"00126380": company_body(), "00164779": vendor_quota}
+    settings, router, client, store = _company_setup(conn, tmp_path, bodies)
 
-    result = ingest_company_profiles(conn, client, store, settings, today=FIXED_DAY)
+    result = ingest_company_profiles(conn, client, store, settings)
 
     assert result.quota_exhausted is True
     assert result.fetched == 1  # corp order is by corp_code: 00126380 first
-    assert len(router.requests) == 1
+    assert len(router.requests) == 2
     assert router.requests[0].url.params["corp_code"] == "00126380"
     # partial progress preserved; a rerun would resume with the remaining corp
     assert conn.execute("SELECT COUNT(*) FROM l1b_corporation_profile").fetchone()[0] == 1

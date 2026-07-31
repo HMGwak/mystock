@@ -13,16 +13,17 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mystock.ingestion.krx_openapi import (
+from mystock.ingestion.krx import (
+    NORMALIZER_VERSION,
     KrxApiError,
     KrxAuthError,
     KrxOpenApiClient,
     ingested_fingerprints,
     krx_file_path,
+    normalize_krx_bydd,
     persist_krx_fetch,
     request_fingerprint,
 )
-from mystock.ingestion.normalize_krx import NORMALIZER_VERSION, normalize_krx_bydd
 from mystock.storage.database import connect
 from mystock.storage.migrations import migrate
 

@@ -1,7 +1,7 @@
 """Normalizer: DART fnlttSinglAcntAll response -> filing/l1b_report_period/l1b_account_value.
 
 PURE module: no sqlite3, no network, no clock. The ingest service
-(:mod:`mystock.ingestion.service`) fetches the bytes, preserves the raw file,
+(:mod:`mystock.ingestion.dart.collector`) fetches the bytes, preserves the raw file,
 calls :func:`normalize_fnltt_singl_acnt_all`, and commits the returned batch in
 one transaction. Bodies are data only: json.loads, never eval/exec.
 
@@ -64,7 +64,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 
 from mystock.domain.identifiers import ReportCode, ValueSemantics
-from mystock.ingestion.dart import DartError
+from mystock.ingestion.dart.client import DartError
 
 logger = logging.getLogger(__name__)
 

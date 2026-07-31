@@ -47,8 +47,7 @@ from pydantic import SecretStr
 from mystock.config import Settings
 from mystock.indicators.models import SnapshotSpec
 from mystock.indicators.service import recompute_indicators
-from mystock.ingestion.dart import DartClient, RawFileStore
-from mystock.ingestion.service import ingest_dart_report
+from mystock.ingestion.dart import DartClient, RawFileStore, ingest_dart_report
 from mystock.screening.scorecards import DEFAULT_BALANCED
 from mystock.screening.service import run_screen
 from mystock.screening.universe import classify_preferred

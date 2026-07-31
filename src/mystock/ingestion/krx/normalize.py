@@ -1,7 +1,7 @@
 """Normalizer: KRX OpenAPI bydd rows -> the wide l1b_price_daily table.
 
 Input contract: plain ``Mapping[str, str]`` row dicts as produced by
-:meth:`mystock.ingestion.krx_openapi.KrxOpenApiClient.fetch_bydd` (pandas-free;
+:meth:`mystock.ingestion.krx.client.KrxOpenApiClient.fetch_bydd` (pandas-free;
 numeric values stay verbatim text, exactly as the API returned them).
 
 Security matching: ``ISU_CD`` ends with (or contains) the 6-char stock_code.
@@ -185,7 +185,10 @@ def normalize_krx_bydd(
                     clock(),
                 ),
             )
-            run_id = NormalizationRunId(cursor.lastrowid)
+            inserted_run_id = cursor.lastrowid
+            if inserted_run_id is None:
+                raise RuntimeError("SQLite did not return a normalization run id")
+            run_id = NormalizationRunId(inserted_run_id)
     except Exception as exc:
         logger.exception("krx normalization failed for raw_file_id=%s", raw_file_id)
         with conn:

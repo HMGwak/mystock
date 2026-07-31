@@ -81,7 +81,6 @@ def test_path_defaults_live_under_project_data() -> None:
     assert settings.l1_dart_company_dir == settings.l1_raw_dir / "dart" / "company"
     assert settings.l1_market_snapshots_dir == settings.l1_raw_dir / "market" / "snapshots"
     assert settings.l1_market_ohlcv_dir == settings.l1_raw_dir / "market" / "ohlcv"
-    assert settings.daily_api_budget == 19_500
 
 
 def test_data_root_override_cascades(tmp_path: Path) -> None:

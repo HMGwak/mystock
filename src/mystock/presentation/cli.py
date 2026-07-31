@@ -36,21 +36,29 @@ from mystock.config import Settings
 from mystock.indicators.models import SnapshotSpec
 from mystock.indicators.service import latest_compute_run, recompute_indicators
 from mystock.ingestion.dart import (
+    BOOTSTRAP_REPRT_CODES,
+    BOOTSTRAP_START_YEAR,
     DartClient,
     DartError,
     QuotaExhausted,
     RawFileStore,
+    bootstrap_dart,
+    collection_status,
     discover_filings,
     ingest_company_profiles,
     ingest_corplist,
+    ingest_dart_report,
+    latest_ingestion_runs,
+    listed_stock_codes,
 )
-from mystock.ingestion.krx_openapi import (
+from mystock.ingestion.krx import (
     MARKETS,
     KrxApiError,
     KrxAuthError,
     KrxOpenApiClient,
     ingested_fingerprints,
     krx_file_path,
+    normalize_krx_bydd,
     persist_krx_fetch,
     request_fingerprint,
 )
@@ -61,17 +69,7 @@ from mystock.ingestion.market import (
     persist_fetch,
     snapshot_file_path,
 )
-from mystock.ingestion.normalize_krx import normalize_krx_bydd
 from mystock.ingestion.normalize_market import normalize_ohlcv, normalize_snapshot
-from mystock.ingestion.service import (
-    BOOTSTRAP_REPRT_CODES,
-    BOOTSTRAP_START_YEAR,
-    bootstrap_dart,
-    collection_status,
-    ingest_dart_report,
-    latest_ingestion_runs,
-    listed_stock_codes,
-)
 from mystock.screening.scorecards import SCORECARDS
 from mystock.screening.service import (
     ScreeningError,
@@ -558,13 +556,7 @@ def _cmd_screen(args: argparse.Namespace) -> int:
 
 def _cmd_status(_args: argparse.Namespace) -> int:
     rt = _open_runtime()
-    status = collection_status(rt.conn, rt.settings)
-    _print_kv(
-        "quota (DART):",
-        (
-            ("remaining today", f"{status.dart_quota_remaining} / {status.dart_daily_budget}"),
-        ),
-    )
+    status = collection_status(rt.conn)
     _print_kv(
         "collection coverage:",
         (
@@ -687,7 +679,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_screen.add_argument("--export", metavar="PATH.csv", help="결과를 CSV로 저장")
     p_screen.set_defaults(handler=_cmd_screen)
 
-    p_status = sub.add_parser("status", help="쿼터 잔량, 수집 커버리지, 최신 run 요약")
+    p_status = sub.add_parser("status", help="수집 커버리지, 최신 run 요약")
     p_status.set_defaults(handler=_cmd_status)
     return parser
 

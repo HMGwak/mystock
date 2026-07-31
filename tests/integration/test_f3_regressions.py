@@ -23,8 +23,7 @@ from pydantic import SecretStr
 from mystock.config import Settings
 from mystock.indicators.models import SnapshotSpec
 from mystock.indicators.service import recompute_indicators
-from mystock.ingestion.dart import DartClient, RawFileStore
-from mystock.ingestion.service import ingest_dart_report
+from mystock.ingestion.dart import DartClient, RawFileStore, ingest_dart_report
 from mystock.storage.database import connect
 from mystock.storage.migrations import migrate
 

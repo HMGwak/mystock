@@ -65,8 +65,8 @@ def make_client(router: Router) -> DartClient:
     return DartClient(API_KEY, transport=httpx.MockTransport(router), sleep=lambda _: None)
 
 
-def make_settings(tmp_path: Path, budget: int = 19_500) -> Settings:
-    return Settings(dart_api_key=API_KEY, data_root=tmp_path / "data", daily_api_budget=budget)
+def make_settings(tmp_path: Path) -> Settings:
+    return Settings(dart_api_key=API_KEY, data_root=tmp_path / "data")
 
 
 @pytest.fixture
@@ -143,7 +143,7 @@ def static_router(body: bytes) -> Router:
 
 
 def run_discovery(conn, tmp_path: Path, router: Router, **kwargs):
-    settings = make_settings(tmp_path, budget=kwargs.pop("budget", 19_500))
+    settings = make_settings(tmp_path)
     client = make_client(router)
     store = RawFileStore(conn)
     return discover_filings(conn, client, store, settings, today=FIXED_DAY, **kwargs)
@@ -601,24 +601,31 @@ def test_new_amendment_changes_revision_token_and_bypasses_cache(
     assert cached is None
 
 
-# ------------------------------------------------------------- budget guard
+# ------------------------------------------------------------- vendor quota
 
 
 def test_quota_exhaustion_stops_discovery_cleanly(conn, tmp_path: Path) -> None:
-    router = static_router(list_body([], status="013"))
+    responses = iter(
+        (
+            list_body([], status="013"),
+            json.dumps({"status": "020", "message": "사용한도 초과"}).encode(),
+        )
+    )
+    router = Router().add(
+        "/api/list.json", lambda request: httpx.Response(200, content=next(responses))
+    )
 
     result = run_discovery(
         conn,
         tmp_path,
         router,
         start_date=date(2026, 1, 1),
-        end_date=date(2026, 6, 30),  # two 3-month windows, budget for one call
-        budget=1,
+        end_date=date(2026, 6, 30),
     )
 
     assert result.quota_exhausted is True
     assert result.pages_fetched == 1
-    assert len(router.requests) == 1  # blocked BEFORE the second network call
+    assert len(router.requests) == 2
     outcome = conn.execute(
         "SELECT outcome FROM l1a_ingestion_run WHERE kind = 'filings'"
     ).fetchone()

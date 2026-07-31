@@ -43,8 +43,6 @@ class Settings(BaseSettings):
 
     dart_api_key: SecretStr
     krx_api_key: SecretStr | None = None  # KRX OpenAPI (optional; official key, env KRX_API_KEY)
-    daily_api_budget: int = 19_500  # DART hard limit is 20k/day; keep headroom
-
     data_root: Path = DEFAULT_DATA_ROOT
     db_path: Path
     l1_raw_dir: Path

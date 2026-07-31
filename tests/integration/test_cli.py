@@ -132,13 +132,11 @@ def test_screen_unknown_spec_exit_2(test_settings, capsys) -> None:
 # --------------------------------------------------------------------- status
 
 
-def test_status_shows_quota_and_coverage(test_settings, monkeypatch, capsys) -> None:
+def test_status_shows_collection_coverage(test_settings, monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         cli,
         "collection_status",
-        lambda conn, settings: SimpleNamespace(
-            dart_quota_remaining=19_480,
-            dart_daily_budget=19_500,
+        lambda conn: SimpleNamespace(
             targets=2600,
             total_slots=114_400,
             collected_slots=57_200,
@@ -150,7 +148,6 @@ def test_status_shows_quota_and_coverage(test_settings, monkeypatch, capsys) -> 
     monkeypatch.setattr(cli, "latest_screen_run", lambda conn: None)
     assert run_cli(["status"]) == 0
     out = capsys.readouterr().out
-    assert "19480 / 19500" in out
     assert "57200 / 114400 (50.0%)" in out
     assert "l2_compute_run" in out and "l2_screen_run" in out
 

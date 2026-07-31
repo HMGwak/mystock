@@ -41,11 +41,10 @@ from pathlib import Path
 
 from mystock.config import Settings
 from mystock.domain.identifiers import StatementScope
-from mystock.ingestion.dart import (
+from mystock.ingestion.dart.client import (
     FATAL_VENDOR_STATUSES,
     VENDOR_STATUS_NO_DATA,
     VENDOR_STATUS_OK,
-    CallBudget,
     DartClient,
     DartError,
     FetchedPayload,
@@ -60,7 +59,7 @@ from mystock.ingestion.dart import (
     _utcnow,
     request_fingerprint,
 )
-from mystock.ingestion.normalize_dart import (
+from mystock.ingestion.dart.normalize import (
     NORMALIZER_FINANCIALS,
     REPORT_CODES,
     FinancialNormalizeError,
@@ -121,6 +120,7 @@ def ingest_dart_report(
     QuotaExhausted/VendorStatusError/... mark the l1a_ingestion_run and propagate;
     the caller (bootstrap loop, todo 7) decides how to continue.
     """
+    del today  # retained for deterministic-call compatibility; no local quota exists
     _validate_request(corp_code, bsns_year, reprt_code)
     row = conn.execute(
         "SELECT id FROM l1b_corporation WHERE corp_code = ?", (corp_code,)
@@ -132,19 +132,12 @@ def ingest_dart_report(
     corporation_id = row[0]
 
     run_id = _begin_run(conn, "dart", "financials")
-    budget = CallBudget(
-        conn,
-        source="dart",
-        daily_budget=settings.daily_api_budget,
-        today=(lambda: today) if today is not None else None,
-    )
     context = {"corp_code": corp_code, "bsns_year": bsns_year, "reprt_code": reprt_code}
     try:
         result = _ingest_report(
             conn,
             client,
             store,
-            budget,
             settings,
             run_id=run_id,
             corporation_id=corporation_id,
@@ -195,7 +188,6 @@ def _ingest_report(
     conn: sqlite3.Connection,
     client: DartClient,
     store: RawFileStore,
-    budget: CallBudget,
     settings: Settings,
     *,
     run_id: int,
@@ -213,7 +205,6 @@ def _ingest_report(
         conn,
         client,
         store,
-        budget,
         settings,
         run_id=run_id,
         corp_code=corp_code,
@@ -241,7 +232,6 @@ def _ingest_report(
             conn,
             client,
             store,
-            budget,
             settings,
             run_id=run_id,
             corp_code=corp_code,
@@ -382,7 +372,6 @@ def _obtain_scope_raw(
     conn: sqlite3.Connection,
     client: DartClient,
     store: RawFileStore,
-    budget: CallBudget,
     settings: Settings,
     *,
     run_id: int,
@@ -410,7 +399,6 @@ def _obtain_scope_raw(
     )
     if cached_raw is not None:
         return cached_raw, True
-    budget.reserve(1)  # raises QuotaExhausted BEFORE any network call
     payload = client.fetch_json(FINANCIALS_ENDPOINT, params)
     receipt_no = _peek_receipt_no(payload)
     directory = settings.l1_dart_financials_dir / corp_code / bsns_year
@@ -633,7 +621,7 @@ def _commit_batch(
 # fnlttSinglAcntAll (rcept_no is NOT needed; list.json is update-only and is
 # never called here). Sequential only - no parallelism, no fnlttMultiAcnt.
 # Call estimate: ~2,600 corps x 11 years x 4 reports ~= 114k + OFS fallback
-# calls, spread over days at the 19,500/day budget.
+# calls, resumed after OpenDART resets its vendor-managed quota.
 
 BOOTSTRAP_START_YEAR = 2015
 # Request order within one (corp, year): 1Q / half-year / 3Q / annual.
@@ -763,7 +751,6 @@ def bootstrap_dart(
                     corp_code=corp_code,
                     bsns_year=str(year),
                     reprt_code=reprt_code,
-                    today=effective_today,
                 )
             except QuotaExhausted as exc:
                 # Clean stop, not a failure: today's budget is spent, every
@@ -807,13 +794,11 @@ def bootstrap_dart(
     outcome = "quota_exhausted" if quota_exhausted else ("failed" if aborted else "complete")
     _finish_run(conn, run_id, outcome, detail())
 
-    eta_days = -(-remaining // settings.daily_api_budget) if remaining else 0
     if quota_exhausted:
         emit(
-            f"bootstrap paused: daily quota exhausted - {completed} slots collected this run "
+            f"bootstrap paused: OpenDART quota exhausted - {completed} slots collected this run "
             f"({fetched} calls), {remaining}/{total_slots} slots remain; "
-            f"ETA ~{eta_days} day(s) at {settings.daily_api_budget} calls/day "
-            "(rerun tomorrow to resume)"
+            "rerun after the vendor quota resets"
         )
     elif aborted:
         emit(
@@ -906,10 +891,8 @@ def _uncollected_slots(
 
 @dataclass(frozen=True)
 class CollectionStatus:
-    """Quota + bootstrap coverage snapshot for `mystock status`."""
+    """Bootstrap coverage snapshot for `mystock status`."""
 
-    dart_quota_remaining: int
-    dart_daily_budget: int
     targets: int  # listed (Y/K) corporations in the bootstrap universe
     total_slots: int
     collected_slots: int
@@ -922,24 +905,14 @@ class CollectionStatus:
         return self.collected_slots / self.total_slots * 100
 
 
-def collection_status(
-    conn: sqlite3.Connection, settings: Settings, *, today: date | None = None
-) -> CollectionStatus:
-    """Quota remaining today + coverage of the full bootstrap slot universe."""
+def collection_status(conn: sqlite3.Connection, *, today: date | None = None) -> CollectionStatus:
+    """Coverage of the full bootstrap slot universe."""
     effective_today = today or _kst_today()
-    budget = CallBudget(
-        conn,
-        source="dart",
-        daily_budget=settings.daily_api_budget,
-        today=(lambda: effective_today),
-    )
     targets = _bootstrap_targets(conn)
     years = tuple(range(BOOTSTRAP_START_YEAR, effective_today.year + 1))
     pending = _uncollected_slots(conn, targets, years, BOOTSTRAP_REPRT_CODES)
     total = len(targets) * len(years) * len(BOOTSTRAP_REPRT_CODES)
     return CollectionStatus(
-        dart_quota_remaining=budget.remaining(),
-        dart_daily_budget=settings.daily_api_budget,
         targets=len(targets),
         total_slots=total,
         collected_slots=total - len(pending),
@@ -954,7 +927,9 @@ def listed_stock_codes(conn: sqlite3.Connection) -> list[str]:
     ]
 
 
-def latest_ingestion_runs(conn: sqlite3.Connection, *, limit: int = 5) -> list[dict]:
+def latest_ingestion_runs(
+    conn: sqlite3.Connection, *, limit: int = 5
+) -> list[dict[str, object]]:
     """Most recent l1a_ingestion_run rows as plain dicts (status display only)."""
     rows = conn.execute(
         "SELECT id, source, kind, outcome, started_at, finished_at, detail_json"

@@ -3,10 +3,10 @@
 Fake client = httpx.MockTransport; no real network. The router hard-asserts
 that bootstrap only ever calls fnlttSinglAcntAll.json (list.json is
 update-only). Scenarios: full cartesian completion (+ idempotent rerun),
-crash mid-run -> resume with zero duplicate calls, quota exhaustion -> clean
+    crash mid-run -> resume with zero duplicate calls, vendor quota exhaustion -> clean
 stop with remaining work preserved -> next-day resume, individual failures
 recorded while the loop continues, consecutive-failure abort, and the
-stale-state edge: quota hit between the CFS 013 raw and the OFS fallback.
+    stale-state edge: vendor quota hit between the CFS 013 raw and the OFS fallback.
 """
 
 import json
@@ -21,8 +21,7 @@ import pytest
 from pydantic import SecretStr
 
 from mystock.config import Settings
-from mystock.ingestion.dart import DartClient, RawFileStore
-from mystock.ingestion.service import BootstrapResult, bootstrap_dart
+from mystock.ingestion.dart import BootstrapResult, DartClient, RawFileStore, bootstrap_dart
 from mystock.storage.database import connect
 from mystock.storage.migrations import migrate
 
@@ -67,6 +66,7 @@ class BootstrapRouter:
         self.fail_corp_codes: set[str] = set()
         self.cfs_no_data_slots: set[tuple[str, str, str]] = set()
         self.crash_on_request: int | None = None  # 1-based request number; crashes once
+        self.quota_on_request: int | None = None
         self._responded = 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -81,6 +81,10 @@ class BootstrapRouter:
         if self.crash_on_request is not None and len(self.requests) == self.crash_on_request:
             self.crash_on_request = None
             raise RuntimeError("simulated crash")
+        if self.quota_on_request is not None and len(self.requests) == self.quota_on_request:
+            self.quota_on_request = None
+            body = json.dumps({"status": "020", "message": "사용한도 초과"}).encode()
+            return httpx.Response(200, content=body)
         if params["corp_code"] in self.fail_corp_codes:
             raise httpx.ConnectError("simulated outage", request=request)
         slot = (params["corp_code"], params["bsns_year"], params["reprt_code"])
@@ -96,12 +100,11 @@ def _slot_tuples(router: BootstrapRouter) -> list[tuple[str, str, str, str]]:
     ]
 
 
-def _settings(tmp_path: Path, daily_budget: int = 1000) -> Settings:
+def _settings(tmp_path: Path) -> Settings:
     data_root = tmp_path / "data"
     raw_root = data_root / "l1_raw"
     return Settings(
         dart_api_key=SecretStr(API_KEY),
-        daily_api_budget=daily_budget,
         data_root=data_root,
         db_path=data_root / "db" / "mystock.db",
         l1_raw_dir=raw_root,
@@ -175,11 +178,10 @@ def _run_bootstrap(
     tmp_path: Path,
     router: BootstrapRouter,
     *,
-    budget: int = 1000,
     today: date = FIXED_DAY,
     progress: Callable[[str], None] | None = None,
 ) -> BootstrapResult:
-    settings = _settings(tmp_path, daily_budget=budget)
+    settings = _settings(tmp_path)
     client = DartClient(API_KEY, transport=httpx.MockTransport(router), sleep=lambda _s: None)
     try:
         return bootstrap_dart(
@@ -283,9 +285,10 @@ def test_quota_exhaustion_stops_cleanly_and_next_day_resume_finishes(
     db_conn: sqlite3.Connection, tmp_path: Path
 ) -> None:
     router = BootstrapRouter()
+    router.quota_on_request = 11
     progress: list[str] = []
 
-    result = _run_bootstrap(db_conn, tmp_path, router, budget=10, progress=progress.append)
+    result = _run_bootstrap(db_conn, tmp_path, router, progress=progress.append)
 
     assert result.quota_exhausted and not result.aborted
     assert result.completed == 10 and result.fetched == 10
@@ -293,27 +296,24 @@ def test_quota_exhaustion_stops_cleanly_and_next_day_resume_finishes(
     assert db_conn.execute(
         "SELECT outcome FROM l1a_ingestion_run WHERE id = ?", (result.run_id,)
     ).fetchone() == ("quota_exhausted",)
-    # Terminal output says "paused" with an ETA - never a misleading success.
+    # Terminal output says "paused" - never a misleading success.
     assert any(
-        line.startswith("bootstrap paused") and "ETA" in line and "remain" in line
+        line.startswith("bootstrap paused") and "remain" in line
         for line in progress
     )
     assert not any(line.startswith("bootstrap complete") for line in progress)
 
     next_day = FIXED_DAY + timedelta(days=1)
-    resumed = _run_bootstrap(db_conn, tmp_path, router, budget=100, today=next_day)
+    resumed = _run_bootstrap(db_conn, tmp_path, router, today=next_day)
 
     assert not resumed.quota_exhausted and not resumed.aborted
     assert resumed.already_collected == 10
     assert resumed.completed == SLOT_COUNT - 10
     assert resumed.remaining == 0
-    # Daily budgets persisted per KST date: spreading over days is visible.
-    assert db_conn.execute(
-        "SELECT quota_date, reserved_calls FROM meta_api_quota_day ORDER BY quota_date"
-    ).fetchall() == [(FIXED_DAY.isoformat(), 10), (next_day.isoformat(), SLOT_COUNT - 10)]
+    assert db_conn.execute("SELECT COUNT(*) FROM meta_api_quota_day").fetchone()[0] == 0
     counts = Counter(_slot_tuples(router))
     assert len(counts) == SLOT_COUNT
-    assert all(count == 1 for count in counts.values())
+    assert sorted(counts.values()) == [1] * (SLOT_COUNT - 1) + [2]
 
 
 def test_individual_failures_are_recorded_and_resume_collects_failed_slots(
@@ -383,25 +383,25 @@ def test_quota_hit_mid_ofs_fallback_resumes_without_duplicate_cfs_call(
     fallback_slot = (TARGET_CORPS[2], "2024", "11013")
     router.cfs_no_data_slots.add(fallback_slot)
 
-    # Budget 29: 28 slots complete, slot 29 stores its CFS 013 raw and then
-    # dies on the OFS budget reserve - interrupted mid-fallback.
-    result = _run_bootstrap(db_conn, tmp_path, router, budget=29)
+    # The vendor rejects request 30 after slot 29 stores its CFS 013 raw.
+    router.quota_on_request = 30
+    result = _run_bootstrap(db_conn, tmp_path, router)
 
     assert result.quota_exhausted
     assert result.completed == 28
     assert db_conn.execute("SELECT COUNT(*) FROM l1a_raw_file").fetchone()[0] == 29
 
     next_day = FIXED_DAY + timedelta(days=1)
-    resumed = _run_bootstrap(db_conn, tmp_path, router, budget=100, today=next_day)
+    resumed = _run_bootstrap(db_conn, tmp_path, router, today=next_day)
 
     assert resumed.remaining == 0
     assert resumed.completed == SLOT_COUNT - 28
     assert resumed.fetched == SLOT_COUNT - 28  # 11 fresh slots + 1 OFS leg
     assert resumed.cached == 1  # the interrupted slot's CFS replayed from cache
     counts = Counter(_slot_tuples(router))
-    # 40 CFS requests + 1 OFS request, all distinct: no duplicate anywhere.
+    # The rejected OFS call is retried once; every accepted response is unique.
     assert len(counts) == SLOT_COUNT + 1
-    assert all(count == 1 for count in counts.values())
+    assert sorted(counts.values()) == [1] * SLOT_COUNT + [2]
     assert (*fallback_slot, "OFS") in counts
     assert db_conn.execute(
         "SELECT f.statement_scope FROM l1b_filing f"

@@ -1,4 +1,4 @@
-"""DART OpenAPI client, call budget, raw-file store, corplist/company ingestion.
+"""DART OpenAPI client and shared response types.
 
 Implements plan todo 4:
 
@@ -14,8 +14,6 @@ Implements plan todo 4:
 - Retries: only transport errors and HTTP 5xx, exponential backoff, at most
   ``max_retries`` total attempts. 013/020 are never retried - they are final
   vendor answers, not transient failures.
-- ``CallBudget``: persistent daily budget in ``meta_api_quota_day`` keyed by KST
-  date; ``reserve`` raises ``QuotaExhausted`` BEFORE any network call.
 - ``RawFileStore``: preserves exact response bytes on disk (identity codec for
   the corpCode zip, gzip for JSON responses) with ``payload_sha256`` over the
   PRE-gzip original bytes. The file is fully written (tmp + os.replace) BEFORE
@@ -102,8 +100,6 @@ DEFAULT_MAX_RETRIES = 3
 DEFAULT_BACKOFF_BASE_SECONDS = 0.5
 
 KST = ZoneInfo("Asia/Seoul")
-DART_DAILY_HARD_LIMIT = 20_000  # vendor limit; Settings.daily_api_budget keeps headroom
-
 VENDOR_STATUS_OK = "000"
 VENDOR_STATUS_NO_DATA = "013"
 VENDOR_STATUS_QUOTA_EXCEEDED = "020"
@@ -358,71 +354,6 @@ class DartClient:
         if status not in (VENDOR_STATUS_OK, VENDOR_STATUS_NO_DATA):
             raise UnknownVendorStatus(status, message)
         return status, message
-
-
-class CallBudget:
-    """Persistent daily call budget backed by meta_api_quota_day (KST dates).
-
-    ``reserve`` commits immediately so a crash never under-counts spent calls
-    (over-counting on crash is acceptable; under-counting risks the vendor ban).
-    ``today`` is injectable for deterministic tests.
-    """
-
-    def __init__(
-        self,
-        conn: sqlite3.Connection,
-        source: str = "dart",
-        daily_budget: int = 19_500,
-        today: Callable[[], date] | None = None,
-    ) -> None:
-        if daily_budget <= 0:
-            raise ValueError("daily_budget must be positive")
-        if daily_budget > DART_DAILY_HARD_LIMIT and source == "dart":
-            raise ValueError(f"daily_budget {daily_budget} exceeds DART hard limit 20,000")
-        self._conn = conn
-        self._source = source
-        self._daily_budget = daily_budget
-        self._today = today or _kst_today
-
-    def reserve(self, calls: int = 1) -> int:
-        """Reserve ``calls`` against today; raise QuotaExhausted BEFORE any network use."""
-        if calls < 1:
-            raise ValueError("calls must be >= 1")
-        quota_date = self._today().isoformat()
-        row = self._conn.execute(
-            "SELECT reserved_calls, hard_limit FROM meta_api_quota_day"
-            " WHERE source = ? AND quota_date = ?",
-            (self._source, quota_date),
-        ).fetchone()
-        if row is None:
-            reserved, hard_limit = 0, self._daily_budget
-        else:
-            reserved, hard_limit = row
-        if reserved + calls > hard_limit:
-            raise QuotaExhausted(
-                f"{self._source} daily budget exhausted for {quota_date}: "
-                f"{reserved} reserved + {calls} requested > {hard_limit} limit"
-            )
-        with self._conn:
-            self._conn.execute(
-                "INSERT INTO meta_api_quota_day (source, quota_date, reserved_calls, hard_limit)"
-                " VALUES (?, ?, ?, ?)"
-                " ON CONFLICT(source, quota_date) DO UPDATE SET"
-                " reserved_calls = reserved_calls + excluded.reserved_calls",
-                (self._source, quota_date, calls, hard_limit),
-            )
-        return hard_limit - (reserved + calls)
-
-    def remaining(self) -> int:
-        """Calls still reservable today (full budget if nothing reserved yet)."""
-        row = self._conn.execute(
-            "SELECT reserved_calls, hard_limit FROM meta_api_quota_day"
-            " WHERE source = ? AND quota_date = ?",
-            (self._source, self._today().isoformat()),
-        ).fetchone()
-        if row is None:
-            return self._daily_budget
-        return row[1] - row[0]
 
 
 @dataclass(frozen=True)
@@ -703,17 +634,11 @@ def ingest_corplist(
     """Download corpCode.xml, preserve raw bytes, upsert corporation/security.
 
     A cached raw for the identical request (same fingerprint) is re-normalized
-    from stored bytes without a network call or budget spend; pass force=True
+    from stored bytes without a network call; pass force=True
     to refresh. On a corrupt zip the raw file stays on disk and the failure is
     recorded (l1a_normalization_run outcome='error', run outcome='failed').
     """
     run_id = _begin_run(conn, "dart", "corplist")
-    budget = CallBudget(
-        conn,
-        source="dart",
-        daily_budget=settings.daily_api_budget,
-        today=(lambda: today) if today is not None else None,
-    )
     params: dict[str, str] = {}
     fingerprint = request_fingerprint(params)
     from_cache = False
@@ -723,7 +648,6 @@ def ingest_corplist(
             stored = cached
             from_cache = True
         else:
-            budget.reserve(1)  # raises BEFORE any network call
             payload = client.fetch_binary(CORPCODE_ENDPOINT, params)
             day = (today or _kst_today()).strftime("%Y%m%d")
             stored = store.save(
@@ -799,18 +723,13 @@ def ingest_company_profiles(
     """Fetch company.json for every corporation that has a stock_code.
 
     One call per corporation (~2,600 for the full listed universe), sequential,
-    each guarded by the daily budget. Cached raws (same request fingerprint)
+    Cached raws (same request fingerprint)
     are re-normalized from stored bytes with no network call; force=True
     refreshes. 013 is recorded as no_data (and cached as such). QuotaExhausted
     stops the loop cleanly with partial progress preserved.
     """
+    del today  # compatibility only; local quota accounting has been removed
     run_id = _begin_run(conn, "dart", "company")
-    budget = CallBudget(
-        conn,
-        source="dart",
-        daily_budget=settings.daily_api_budget,
-        today=(lambda: today) if today is not None else None,
-    )
     targets = _corporations_with_stock(conn, corp_codes)
     fetched = cached = profiles = no_data = errors = 0
     quota_exhausted = False
@@ -823,7 +742,6 @@ def ingest_company_profiles(
             if stored is not None:
                 cached += 1
             else:
-                budget.reserve(1)  # raises BEFORE any network call
                 payload = client.fetch_json(COMPANY_ENDPOINT, params)
                 stored = store.save(
                     ingestion_run_id=run_id,
@@ -1151,12 +1069,6 @@ def discover_filings(
     if start_date > final_end:
         raise ValueError(f"start_date {start_date} is after end_date {final_end}")
     run_id = _begin_run(conn, "dart", "filings")
-    budget = CallBudget(
-        conn,
-        source="dart",
-        daily_budget=settings.daily_api_budget,
-        today=(lambda: today) if today is not None else None,
-    )
     windows = (
         [(start_date, final_end)]
         if corp_code is not None
@@ -1184,11 +1096,10 @@ def discover_filings(
             if corp_code is not None:
                 params["corp_code"] = corp_code
             try:
-                budget.reserve(1)  # raises BEFORE any network call
+                payload = client.fetch_json(LIST_ENDPOINT, params)
             except QuotaExhausted:
                 quota_exhausted = True
                 break
-            payload = client.fetch_json(LIST_ENDPOINT, params)
             pages_fetched += 1
             if payload.vendor_status == VENDOR_STATUS_NO_DATA:
                 stored = store.save(
