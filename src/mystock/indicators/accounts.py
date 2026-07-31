@@ -22,28 +22,39 @@ label drives not_applicable judgments downstream (todos 11/12/15).
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Final, Literal, get_args
 
 from mystock.domain.facts import FinancialFact
+from mystock.storage.naming_registry import (
+    CANONICAL_REGISTRY,
+    DEFAULT_MAPPING_DB_PATH,
+    load_registry,
+)
 
 ACCOUNT_MAP_VERSION: Final = "1"
 
+# Frozen fallback mirror of mapping.db canonical_metric (see
+# storage/naming_registry.py); AccountResolver construction loads the
+# registry and asserts it equals this fallback.
+CANONICAL_REGISTRY_FALLBACK: Final = CANONICAL_REGISTRY
+
 CanonicalMetric = Literal[
-    "assets",
-    "liabilities",
-    "equity",
+    "total_assets",
+    "total_liabilities",
+    "total_equity",
     "current_assets",
     "current_liabilities",
     "non_current_assets",
     "non_current_liabilities",
     "revenue",
-    "operating_income",
+    "operating_profit",
     "net_income",
     "gross_profit",
-    "operating_cf",
-    "capex",
-    "interest_expense",
-    "eps_shares",
+    "operating_cash_flow",
+    "purchase_of_property_plant_and_equipment",
+    "finance_costs",
+    "shares_outstanding",
 ]
 
 CANONICAL_METRICS: Final[tuple[CanonicalMetric, ...]] = get_args(CanonicalMetric)
@@ -65,52 +76,56 @@ UnresolvedReason = Literal[
 # DART uses the IFRS full taxonomy (ifrs-full_*) plus DART-specific elements
 # (dart_*) for aggregates IFRS does not define, e.g. 영업이익.
 STANDARD_ID_ENTRIES: Final[tuple[tuple[str, str, CanonicalMetric], ...]] = (
-    ("BS", "ifrs-full_Assets", "assets"),
-    ("BS", "ifrs-full_Liabilities", "liabilities"),
-    ("BS", "ifrs-full_Equity", "equity"),
+    ("BS", "ifrs-full_Assets", "total_assets"),
+    ("BS", "ifrs-full_Liabilities", "total_liabilities"),
+    ("BS", "ifrs-full_Equity", "total_equity"),
     ("BS", "ifrs-full_CurrentAssets", "current_assets"),
     ("BS", "ifrs-full_CurrentLiabilities", "current_liabilities"),
     ("BS", "ifrs-full_NoncurrentAssets", "non_current_assets"),
     ("BS", "ifrs-full_NoncurrentLiabilities", "non_current_liabilities"),
     ("IS", "ifrs-full_Revenue", "revenue"),
-    ("IS", "dart_OperatingIncomeLoss", "operating_income"),
+    ("IS", "dart_OperatingIncomeLoss", "operating_profit"),
     ("IS", "ifrs-full_ProfitLoss", "net_income"),
     ("IS", "ifrs-full_GrossProfit", "gross_profit"),
     # Finance costs are the closest standard element to interest expense.
-    ("IS", "ifrs-full_FinanceCosts", "interest_expense"),
+    ("IS", "ifrs-full_FinanceCosts", "finance_costs"),
     ("CIS", "ifrs-full_ProfitLoss", "net_income"),
-    ("CF", "ifrs-full_CashFlowsFromUsedInOperatingActivities", "operating_cf"),
-    ("CF", "ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "capex"),
+    ("CF", "ifrs-full_CashFlowsFromUsedInOperatingActivities", "operating_cash_flow"),
+    (
+        "CF",
+        "ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+        "purchase_of_property_plant_and_equipment",
+    ),
 )
 
 # Priority 2: (sj_div, exact account_nm spelling) -> metric.
 ALIAS_ENTRIES: Final[tuple[tuple[str, str, CanonicalMetric], ...]] = (
-    ("BS", "자산총계", "assets"),
-    ("BS", "자산 총계", "assets"),
-    ("BS", "부채총계", "liabilities"),
-    ("BS", "부채 총계", "liabilities"),
-    ("BS", "자본총계", "equity"),
-    ("BS", "자본 총계", "equity"),
+    ("BS", "자산총계", "total_assets"),
+    ("BS", "자산 총계", "total_assets"),
+    ("BS", "부채총계", "total_liabilities"),
+    ("BS", "부채 총계", "total_liabilities"),
+    ("BS", "자본총계", "total_equity"),
+    ("BS", "자본 총계", "total_equity"),
     ("BS", "유동자산", "current_assets"),
     ("BS", "유동부채", "current_liabilities"),
     ("BS", "비유동자산", "non_current_assets"),
     ("BS", "비유동부채", "non_current_liabilities"),
     ("IS", "매출액", "revenue"),
     ("IS", "영업수익", "revenue"),
-    ("IS", "영업이익", "operating_income"),
-    ("IS", "영업이익(손실)", "operating_income"),
+    ("IS", "영업이익", "operating_profit"),
+    ("IS", "영업이익(손실)", "operating_profit"),
     ("IS", "당기순이익", "net_income"),
     ("IS", "당기순이익(손실)", "net_income"),
     ("IS", "매출총이익", "gross_profit"),
     ("IS", "매출총이익(손실)", "gross_profit"),
-    ("IS", "이자비용", "interest_expense"),
+    ("IS", "이자비용", "finance_costs"),
     ("CIS", "당기순이익", "net_income"),
     ("CIS", "당기순이익(손실)", "net_income"),
-    ("CF", "영업활동현금흐름", "operating_cf"),
-    ("CF", "영업활동 현금흐름", "operating_cf"),
-    ("CF", "영업활동으로 인한 현금흐름", "operating_cf"),
-    ("CF", "유형자산의 취득", "capex"),
-    ("CF", "유형자산 취득", "capex"),
+    ("CF", "영업활동현금흐름", "operating_cash_flow"),
+    ("CF", "영업활동 현금흐름", "operating_cash_flow"),
+    ("CF", "영업활동으로 인한 현금흐름", "operating_cash_flow"),
+    ("CF", "유형자산의 취득", "purchase_of_property_plant_and_equipment"),
+    ("CF", "유형자산 취득", "purchase_of_property_plant_and_equipment"),
 )
 
 
@@ -139,7 +154,13 @@ class AccountResolution:
 
 
 class AccountResolver:
-    """Versioned resolver. Instances are immutable after construction."""
+    """Versioned resolver. Instances are immutable after construction.
+
+    Construction loads the canonical_metric registry from mapping.db
+    (bootstrap-creating it from the frozen fallback when missing) and
+    REJECTS any standard-id/alias entry targeting an unregistered code:
+    the registry is the only source of canonical names.
+    """
 
     version: Final = ACCOUNT_MAP_VERSION
 
@@ -147,16 +168,27 @@ class AccountResolver:
         self,
         standard_id_entries: tuple[tuple[str, str, CanonicalMetric], ...] = STANDARD_ID_ENTRIES,
         alias_entries: tuple[tuple[str, str, CanonicalMetric], ...] = ALIAS_ENTRIES,
+        mapping_db_path: Path = DEFAULT_MAPPING_DB_PATH,
     ) -> None:
-        self._standard_ids = self._build_table(standard_id_entries, "standard id")
-        self._aliases = self._build_table(alias_entries, "alias")
+        # load_registry bootstrap-creates mapping.db from the frozen fallback
+        # when missing and asserts the table equals the fallback.
+        registered = frozenset(row.code for row in load_registry(mapping_db_path))
+        self._standard_ids = self._build_table(standard_id_entries, "standard id", registered)
+        self._aliases = self._build_table(alias_entries, "alias", registered)
 
     @staticmethod
     def _build_table(
-        entries: tuple[tuple[str, str, CanonicalMetric], ...], kind: str
+        entries: tuple[tuple[str, str, CanonicalMetric], ...],
+        kind: str,
+        registered: frozenset[str],
     ) -> dict[tuple[str, str], CanonicalMetric]:
         table: dict[tuple[str, str], CanonicalMetric] = {}
         for sj_div, key, metric in entries:
+            if metric not in registered:
+                raise ValueError(
+                    f"{kind} entry for {(sj_div, key)!r} targets unregistered "
+                    f"canonical metric {metric!r}"
+                )
             table_key = (sj_div, key)
             if table_key in table:
                 raise ValueError(

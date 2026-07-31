@@ -188,10 +188,16 @@ def test_multi_report_year_balance_sheet_ratios_ok(
         row[0]: (row[1], row[2])
         for row in db_conn.execute(
             "SELECT indicator_code, status, value_text FROM indicator_value"
-            " WHERE indicator_code IN ('debt_ratio', 'current_ratio', 'roe', 'asset_turnover')"
+            " WHERE indicator_code IN ('debt_to_equity_ratio', 'current_ratio',"
+            " 'return_on_equity', 'asset_turnover_ratio')"
         ).fetchall()
     }
-    assert set(ratios) == {"debt_ratio", "current_ratio", "roe", "asset_turnover"}
+    assert set(ratios) == {
+        "debt_to_equity_ratio",
+        "current_ratio",
+        "return_on_equity",
+        "asset_turnover_ratio",
+    }
     for code, (status, _value_text) in ratios.items():
         assert status == "ok", f"{code}: {status}"
     # The annual report's year-end instant is the current balance (scale 1.00).

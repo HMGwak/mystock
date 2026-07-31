@@ -7,7 +7,8 @@ published together per compute_run.
 
 Every definition is a pure IndicatorDefinition implementation: IndicatorContext
 in, IndicatorResult out, Decimal arithmetic, no DB/network/clock/global state
-(the single side effect is FcfDefinition's capex sign-verification logging,
+(the single side effect is FcfDefinition's purchase_of_property_plant_and_equipment
+sign-verification logging,
 which is never an input to any computation). Quarterly and TTM bases are v2,
 as is any sector-specific map.
 
@@ -23,8 +24,8 @@ Conventions:
 - Denominator 0 -> missing/zero_denominator; a negative denominator (e.g.
   negative equity, negative revenue) is malformed input ->
   invalid_input/negative_denominator. Zero is NEVER substituted for missing.
-- sector=financial (KSIC 64-66) -> debt_ratio, current_ratio and
-  interest_coverage are not_applicable: banks/insurers need dedicated
+- sector=financial (KSIC 64-66) -> debt_to_equity_ratio, current_ratio and
+  interest_coverage_ratio are not_applicable: banks/insurers need dedicated
   definitions (v2), and industrial ratios must not penalize them as missing.
 - Two observations claiming different values for one metric and period end
   (e.g. a restated duplicate leaking through snapshot selection) ->
@@ -206,39 +207,39 @@ class RatioDefinition:
 CATALOG_A: Final[tuple[RatioDefinition, ...]] = (
     # 당기순이익 / 평균자본
     RatioDefinition(
-        code="roe",
+        code="return_on_equity",
         numerator=_Term("net_income", "flow_annual"),
-        denominator=_Term("equity", "instant_average"),
+        denominator=_Term("total_equity", "instant_average"),
     ),
     # 당기순이익 / 평균자산
     RatioDefinition(
-        code="roa",
+        code="return_on_assets",
         numerator=_Term("net_income", "flow_annual"),
-        denominator=_Term("assets", "instant_average"),
+        denominator=_Term("total_assets", "instant_average"),
     ),
     # 영업이익 / 매출액
     RatioDefinition(
-        code="operating_margin",
-        numerator=_Term("operating_income", "flow_annual"),
+        code="operating_profit_margin",
+        numerator=_Term("operating_profit", "flow_annual"),
         denominator=_Term("revenue", "flow_annual"),
     ),
     # 당기순이익 / 매출액
     RatioDefinition(
-        code="net_margin",
+        code="net_profit_margin",
         numerator=_Term("net_income", "flow_annual"),
         denominator=_Term("revenue", "flow_annual"),
     ),
     # 매출총이익 / 매출액
     RatioDefinition(
-        code="gross_margin",
+        code="gross_profit_margin",
         numerator=_Term("gross_profit", "flow_annual"),
         denominator=_Term("revenue", "flow_annual"),
     ),
     # 부채총계 / 자본총계 (금융업 not_applicable)
     RatioDefinition(
-        code="debt_ratio",
-        numerator=_Term("liabilities", "instant_current"),
-        denominator=_Term("equity", "instant_current"),
+        code="debt_to_equity_ratio",
+        numerator=_Term("total_liabilities", "instant_current"),
+        denominator=_Term("total_equity", "instant_current"),
         financial_applicable=False,
     ),
     # 유동자산 / 유동부채 (금융업 not_applicable)
@@ -250,16 +251,16 @@ CATALOG_A: Final[tuple[RatioDefinition, ...]] = (
     ),
     # 영업이익 / 이자비용 (금융업 not_applicable)
     RatioDefinition(
-        code="interest_coverage",
-        numerator=_Term("operating_income", "flow_annual"),
-        denominator=_Term("interest_expense", "flow_annual"),
+        code="interest_coverage_ratio",
+        numerator=_Term("operating_profit", "flow_annual"),
+        denominator=_Term("finance_costs", "flow_annual"),
         financial_applicable=False,
     ),
     # 매출액 / 평균자산 (Piotroski 자산회전율 개선 항목이 재사용)
     RatioDefinition(
-        code="asset_turnover",
+        code="asset_turnover_ratio",
         numerator=_Term("revenue", "flow_annual"),
-        denominator=_Term("assets", "instant_average"),
+        denominator=_Term("total_assets", "instant_average"),
     ),
 )
 
@@ -559,15 +560,17 @@ class CashLevelDefinition:
 
 @dataclass(frozen=True)
 class FcfDefinition:
-    """Free cash flow = operating CF - capex outflow, latest annual period.
+    """Free cash flow = operating cash flow - PP&E acquisition outflow, latest annual period.
 
-    Capex sign rule: DART cash-flow statements record 유형자산의 취득 (PP&E
+    purchase_of_property_plant_and_equipment sign rule: DART cash-flow
+    statements record 유형자산의 취득 (PP&E
     acquisition) as a NEGATIVE investing outflow, so the outflow is abs(raw)
     and either raw sign yields the same FCF. The raw sign is verified with a
     log: every computation logs the raw value at DEBUG, and a POSITIVE raw
     value (convention broken, or a disposal row) is logged at INFO for
-    operator review - abs() is still applied, never a silent guess. capex
-    must share operating CF's period end (they are one CF statement).
+    operator review - abs() is still applied, never a silent guess. The
+    PP&E acquisition must share operating CF's period end (they are one CF
+    statement).
     financial sector -> not_applicable: capex is not meaningful for
     banks/insurers and v1 deliberately defines no arbitrary FCF for them.
     """
@@ -592,32 +595,35 @@ class FcfDefinition:
                 status=status,
                 reason_code=reason_code,
                 evidence=evidence,
-                metrics=("operating_cf", "capex"),
+                metrics=("operating_cash_flow", "purchase_of_property_plant_and_equipment"),
             )
 
         if classify_sector(context.industry_code) == "financial":
             return result(None, "not_applicable", REASON_NOT_APPLICABLE_SECTOR)
-        cfo_flows = _annual_flows(context, "operating_cf")
+        cfo_flows = _annual_flows(context, "operating_cash_flow")
         if not cfo_flows:
             return result(None, "missing", REASON_MISSING_METRIC)
         current_end = max(o.period_end for o in cfo_flows)
         cfo, reason = _pick(cfo_flows, current_end)
         if cfo is None:
             return result(None, "invalid_input", reason)
-        capex, reason = _pick(_annual_flows(context, "capex"), current_end)
+        capex, reason = _pick(
+            _annual_flows(context, "purchase_of_property_plant_and_equipment"), current_end
+        )
         if capex is None:
-            if reason is not None:  # conflicting capex values for the period
+            if reason is not None:  # conflicting PP&E acquisition values for the period
                 return result(None, "invalid_input", reason, (cfo,))
             return result(None, "missing", REASON_MISSING_METRIC, (cfo,))
         _logger.debug(
-            "fcf capex raw sign check: subject=%r receipt=%s raw=%s",
+            "free_cash_flow capex raw sign check: subject=%r receipt=%s raw=%s",
             context.subject,
             capex.receipt_no,
             capex.value,
         )
         if capex.value > 0:
             _logger.info(
-                "capex raw value positive (expected a negative outflow); abs() applied: "
+                "purchase_of_property_plant_and_equipment raw value positive "
+                "(expected a negative outflow); abs() applied: "
                 "subject=%r receipt=%s raw=%s",
                 context.subject,
                 capex.receipt_no,
@@ -715,16 +721,18 @@ class ValuationDefinition:
 # from Piotroski's classic 9-item score, both deliberate:
 # - Leverage item proxy: the classic definition is long-term debt / total
 #   assets DECLINING. v1 has no long-term-debt canonical metric, so the proxy
-#   is total_liabilities/equity (= catalog A debt_ratio) declining. This proxy
+#   is total_liabilities/total_equity (= catalog A debt_to_equity_ratio)
+#   declining. This proxy
 #   must also be documented in README.md (plan todos 12/18).
 # - Share-issuance item EXCLUDED: no shares-outstanding history exists (the
 #   market-data probe confirmed KRX-MARCAP listed-shares series start only at
 #   collection time - plan Findings), so the item could never be evaluated
 #   honestly. The score is therefore 0-8, not 0-9.
-# All-or-nothing: if any item is not ok, f_score takes the FIRST failing
-# item's status/reason in the fixed item order below (comparison year missing
-# -> missing/missing_prior_period). Partial scores are never emitted.
-# financial sector: debt_ratio/current_ratio are not_applicable (catalog A),
+# All-or-nothing: if any item is not ok, piotroski_f_score takes the FIRST
+# failing item's status/reason in the fixed item order below (comparison year
+# missing -> missing/missing_prior_period). Partial scores are never emitted.
+# financial sector: debt_to_equity_ratio/current_ratio are not_applicable
+# (catalog A),
 # so items 5/6 and the aggregate are not_applicable as well - the classic
 # score was never designed for banks/insurers.
 
@@ -840,17 +848,17 @@ def _fscore_inputs(context: IndicatorContext) -> _FscoreInputs:
         else None
     )
     by_code = {d.code: d for d in CATALOG_A}
-    cfo = _term_component(_eval_term(current_ctx, _Term("operating_cf", "flow_annual")))
+    cfo = _term_component(_eval_term(current_ctx, _Term("operating_cash_flow", "flow_annual")))
     net_income = _term_component(_eval_term(current_ctx, _Term("net_income", "flow_annual")))
     items = (
-        _binary(_component_of(by_code["roa"].compute(current_ctx)), lambda v: v > 0),
+        _binary(_component_of(by_code["return_on_assets"].compute(current_ctx)), lambda v: v > 0),
         _binary(cfo, lambda v: v > 0),
-        _pair_item(current_ctx, prior_ctx, by_code["roa"], improve=True),
+        _pair_item(current_ctx, prior_ctx, by_code["return_on_assets"], improve=True),
         _cfo_above_net_income(cfo, net_income),
-        _pair_item(current_ctx, prior_ctx, by_code["debt_ratio"], improve=False),
+        _pair_item(current_ctx, prior_ctx, by_code["debt_to_equity_ratio"], improve=False),
         _pair_item(current_ctx, prior_ctx, by_code["current_ratio"], improve=True),
-        _pair_item(current_ctx, prior_ctx, by_code["gross_margin"], improve=True),
-        _pair_item(current_ctx, prior_ctx, by_code["asset_turnover"], improve=True),
+        _pair_item(current_ctx, prior_ctx, by_code["gross_profit_margin"], improve=True),
+        _pair_item(current_ctx, prior_ctx, by_code["asset_turnover_ratio"], improve=True),
     )
     return _FscoreInputs(current_end, items)
 
@@ -860,7 +868,7 @@ class PiotroskiItemDefinition:
     """One binary Piotroski item (value 1/0, unit "boolean").
 
     Emitted per item so the compute engine persists per-item evidence in
-    input_refs_json; the aggregate f_score can only carry the union.
+    input_refs_json; the aggregate piotroski_f_score can only carry the union.
     """
 
     code: str
@@ -929,29 +937,38 @@ class PiotroskiScoreDefinition:
 # Catalog B (plan todo 12). All annual basis; same formula set version as A.
 CATALOG_B: Final[tuple[IndicatorDefinition, ...]] = (
     # 성장: 전년 동기(annual) 대비 증가율 + 매출 3년 CAGR
-    GrowthDefinition(code="revenue_yoy", metric="revenue"),
-    GrowthDefinition(code="operating_income_yoy", metric="operating_income"),
-    GrowthDefinition(code="net_income_yoy", metric="net_income"),
-    CagrDefinition(code="revenue_cagr_3y", metric="revenue", years=3),
+    GrowthDefinition(code="revenue_year_over_year_growth", metric="revenue"),
+    GrowthDefinition(code="operating_profit_year_over_year_growth", metric="operating_profit"),
+    GrowthDefinition(code="net_income_year_over_year_growth", metric="net_income"),
+    CagrDefinition(code="revenue_compound_annual_growth_rate_3year", metric="revenue", years=3),
     # 현금: 영업CF 수준, FCF, 영업CF/당기순이익
-    CashLevelDefinition(code="operating_cf", metric="operating_cf"),
-    FcfDefinition(code="fcf"),
+    CashLevelDefinition(code="operating_cash_flow", metric="operating_cash_flow"),
+    FcfDefinition(code="free_cash_flow"),
     RatioDefinition(
-        code="cf_to_net_income",
-        numerator=_Term("operating_cf", "flow_annual"),
+        code="operating_cash_flow_to_net_income",
+        numerator=_Term("operating_cash_flow", "flow_annual"),
         denominator=_Term("net_income", "flow_annual"),
     ),
     # 가치(현재 시점만): 최신 시총 / 최근 annual (순이익|자본|매출|영업CF)
-    ValuationDefinition(code="per", denominator=_Term("net_income", "flow_annual")),
-    ValuationDefinition(code="pbr", denominator=_Term("equity", "instant_current")),
-    ValuationDefinition(code="psr", denominator=_Term("revenue", "flow_annual")),
-    ValuationDefinition(code="pcr", denominator=_Term("operating_cf", "flow_annual")),
+    ValuationDefinition(
+        code="price_to_earnings_ratio", denominator=_Term("net_income", "flow_annual")
+    ),
+    ValuationDefinition(
+        code="price_to_book_ratio", denominator=_Term("total_equity", "instant_current")
+    ),
+    ValuationDefinition(
+        code="price_to_sales_ratio", denominator=_Term("revenue", "flow_annual")
+    ),
+    ValuationDefinition(
+        code="price_to_cash_flow_ratio",
+        denominator=_Term("operating_cash_flow", "flow_annual"),
+    ),
     # Piotroski 8개 항목(항목별 근거 보존) + 종합 점수
     *(
         PiotroskiItemDefinition(code=code, item_index=index)
         for index, code in enumerate(F_SCORE_ITEM_CODES)
     ),
-    PiotroskiScoreDefinition(code="f_score"),
+    PiotroskiScoreDefinition(code="piotroski_f_score"),
 )
 
 CATALOG_B_CODES: Final[tuple[str, ...]] = tuple(d.code for d in CATALOG_B)

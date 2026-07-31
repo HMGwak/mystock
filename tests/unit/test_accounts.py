@@ -48,8 +48,8 @@ def make_fact(
 def test_account_map_version_exposed() -> None:
     assert ACCOUNT_MAP_VERSION == "1"
     assert AccountResolver.version == "1"
-    assert "assets" in CANONICAL_METRICS
-    assert "eps_shares" in CANONICAL_METRICS
+    assert "total_assets" in CANONICAL_METRICS
+    assert "shares_outstanding" in CANONICAL_METRICS
 
 
 def test_standard_id_match_takes_priority() -> None:
@@ -58,7 +58,7 @@ def test_standard_id_match_takes_priority() -> None:
     fact = make_fact(source_account_id="ifrs-full_Assets", account_name="총자산")
     (resolution,) = resolver.resolve([fact])
     assert resolution.status == "resolved"
-    assert resolution.metric == "assets"
+    assert resolution.metric == "total_assets"
     assert resolution.matched_by == "standard_id"
     assert resolution.reason_code is None
 
@@ -83,7 +83,7 @@ def test_alias_match_when_no_standard_id() -> None:
         fact = make_fact(source_account_id=None, account_name=spelling)
         (resolution,) = resolver.resolve([fact])
         assert resolution.status == "resolved"
-        assert resolution.metric == "assets"
+        assert resolution.metric == "total_assets"
         assert resolution.matched_by == "alias"
 
 
@@ -145,15 +145,15 @@ def test_current_and_comparative_periods_are_distinct_contexts() -> None:
     )
     resolutions = resolver.resolve([current, comparative])
     assert all(r.status == "resolved" for r in resolutions)
-    assert all(r.metric == "assets" for r in resolutions)
+    assert all(r.metric == "total_assets" for r in resolutions)
 
 
 def test_duplicate_alias_entry_rejected_at_construction() -> None:
     with pytest.raises(ValueError, match="duplicate alias entry"):
         AccountResolver(
             alias_entries=(
-                ("BS", "자산총계", "assets"),
-                ("BS", "자산총계", "equity"),
+                ("BS", "자산총계", "total_assets"),
+                ("BS", "자산총계", "total_equity"),
             )
         )
 
@@ -162,8 +162,8 @@ def test_duplicate_standard_id_entry_rejected_at_construction() -> None:
     with pytest.raises(ValueError, match="duplicate standard id entry"):
         AccountResolver(
             standard_id_entries=(
-                ("BS", "ifrs-full_Assets", "assets"),
-                ("BS", "ifrs-full_Assets", "assets"),
+                ("BS", "ifrs-full_Assets", "total_assets"),
+                ("BS", "ifrs-full_Assets", "total_assets"),
             )
         )
 

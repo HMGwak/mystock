@@ -191,11 +191,11 @@ def test_e2e_samsung_like_hand_calculated_indicators(e2e_db) -> None:
     conn, samsung_id, _bank_id = e2e_db
     run_id = _compute(conn)
 
-    value_text, status, _ = _indicator(conn, run_id, samsung_id, "roe")
+    value_text, status, _ = _indicator(conn, run_id, samsung_id, "return_on_equity")
     assert status == "ok"
     assert Decimal(value_text) == ROE_EXPECTED
 
-    value_text, status, _ = _indicator(conn, run_id, samsung_id, "debt_ratio")
+    value_text, status, _ = _indicator(conn, run_id, samsung_id, "debt_to_equity_ratio")
     assert status == "ok"
     assert Decimal(value_text) == DEBT_RATIO_EXPECTED
 
@@ -206,7 +206,8 @@ def test_e2e_samsung_like_hand_calculated_indicators(e2e_db) -> None:
     # PER is a security-subject valuation indicator: marcap 3180억 / NI 265억 = 12.
     row = conn.execute(
         "SELECT value_text, status FROM indicator_value"
-        " WHERE compute_run_id = ? AND subject_kind = 'security' AND indicator_code = 'per'",
+        " WHERE compute_run_id = ? AND subject_kind = 'security'"
+        " AND indicator_code = 'price_to_earnings_ratio'",
         (run_id,),
     ).fetchone()
     assert row[1] == "ok"
@@ -217,13 +218,13 @@ def test_e2e_bank_debt_ratio_not_applicable(e2e_db) -> None:
     conn, _samsung_id, bank_id = e2e_db
     run_id = _compute(conn)
 
-    value_text, status, reason_code = _indicator(conn, run_id, bank_id, "debt_ratio")
+    value_text, status, reason_code = _indicator(conn, run_id, bank_id, "debt_to_equity_ratio")
     assert status == "not_applicable"
     assert reason_code == "not_applicable_sector"
     assert value_text is None
 
     # The bank still gets applicable indicators computed (ROE: 4.5M / 50M avg).
-    value_text, status, _ = _indicator(conn, run_id, bank_id, "roe")
+    value_text, status, _ = _indicator(conn, run_id, bank_id, "return_on_equity")
     assert status == "ok"
     assert Decimal(value_text) == Decimal(4_500_000) / Decimal(50_000_000)
 
@@ -248,11 +249,11 @@ def test_e2e_screen_full_cycle(e2e_db) -> None:
     # F-score (6) 0.25 + debt_ratio 0.2 + PER 0.15 + FCF 0.15; ROE contributes 0.
     assert Decimal(score_text) == Decimal("0.75")
     term_outcomes = {t["indicator"]: t["outcome"] for t in json.loads(details)["terms"]}
-    assert term_outcomes["roe"] == "fail"  # 0.0799 < 0.1
-    assert term_outcomes["f_score"] == "pass"
-    assert term_outcomes["debt_ratio"] == "pass"
-    assert term_outcomes["per"] == "pass"
-    assert term_outcomes["fcf"] == "pass"
+    assert term_outcomes["return_on_equity"] == "fail"  # 0.0799 < 0.1
+    assert term_outcomes["piotroski_f_score"] == "pass"
+    assert term_outcomes["debt_to_equity_ratio"] == "pass"
+    assert term_outcomes["price_to_earnings_ratio"] == "pass"
+    assert term_outcomes["free_cash_flow"] == "pass"
 
     passed, rank, score_text, details = rows[bank_id]
     assert passed == 0

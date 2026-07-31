@@ -81,6 +81,7 @@ data/
 │   ├── dart/          corplist(원본 zip), company, financials, filings 응답
 │   └── market/        snapshots(KRX-MARCAP csv.gz), ohlcv(종목별 월 csv.gz)
 ├── db/mystock.db      SQLite: 정규화된 재무 팩트 + 계산된 지표 + run 이력
+├── db/mapping.db      SQLite: 정규 명칭 레지스트리(canonical_metric) — 계정/지표 코드의 유일한 명칭 소스. 없으면 코드 내 고정 폴백에서 자동 생성·시드
 ├── l2_derived/exports 스크리닝 산출물(CSV export 등)을 두는 자리
 └── l3_external/       예약됨 (뉴스/감성 등 외부 데이터, v1 미구현)
 ```

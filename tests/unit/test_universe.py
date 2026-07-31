@@ -288,13 +288,13 @@ def _add_indicator_run(conn: sqlite3.Connection, corp_ids: list[int]) -> None:
     )
     run_id = int(cursor.lastrowid)
     passing = {
-        "debt_ratio": "0.5",
+        "debt_to_equity_ratio": "0.5",
         "current_ratio": "1.5",
-        "operating_margin": "0.1",
-        "roe": "0.12",
-        "f_score": "7",
-        "per": "10",
-        "fcf": "100",
+        "operating_profit_margin": "0.1",
+        "return_on_equity": "0.12",
+        "piotroski_f_score": "7",
+        "price_to_earnings_ratio": "10",
+        "free_cash_flow": "100",
     }
     for corp_id in corp_ids:
         for code, value in passing.items():

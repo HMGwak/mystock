@@ -145,7 +145,7 @@ def test_revenue_yoy_hand_calculated() -> None:
         flow("revenue", "1200", END_2024, start=START_2024),
         flow("revenue", "1000", END_2023, start=START_2023, role="comparative"),
     )
-    result = DEFS["revenue_yoy"].compute(context)
+    result = DEFS["revenue_year_over_year_growth"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("0.2")  # (1200 - 1000) / 1000
     assert result.effective_date == END_2024
@@ -157,10 +157,10 @@ def test_revenue_yoy_hand_calculated() -> None:
 
 def test_operating_income_yoy_hand_calculated() -> None:
     context = ctx(
-        flow("operating_income", "150", END_2024, start=START_2024),
-        flow("operating_income", "100", END_2023, start=START_2023, role="comparative"),
+        flow("operating_profit", "150", END_2024, start=START_2024),
+        flow("operating_profit", "100", END_2023, start=START_2023, role="comparative"),
     )
-    result = DEFS["operating_income_yoy"].compute(context)
+    result = DEFS["operating_profit_year_over_year_growth"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("0.5")
 
@@ -170,14 +170,14 @@ def test_net_income_yoy_negative_current_is_ok() -> None:
         flow("net_income", "-50", END_2024, start=START_2024),
         flow("net_income", "100", END_2023, start=START_2023, role="comparative"),
     )
-    result = DEFS["net_income_yoy"].compute(context)
+    result = DEFS["net_income_year_over_year_growth"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("-1.5")  # (-50 - 100) / 100
 
 
 def test_yoy_missing_metric() -> None:
-    context = ctx(flow("operating_income", "150", END_2024, start=START_2024))
-    result = DEFS["revenue_yoy"].compute(context)
+    context = ctx(flow("operating_profit", "150", END_2024, start=START_2024))
+    result = DEFS["revenue_year_over_year_growth"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_METRIC
     assert result.value is None
@@ -188,7 +188,7 @@ def test_yoy_quarterly_flow_never_used() -> None:
         obs("revenue", "900", END_2024, semantics="quarter"),
         flow("revenue", "1000", END_2023, start=START_2023),
     )
-    result = DEFS["revenue_yoy"].compute(context)
+    result = DEFS["revenue_year_over_year_growth"].compute(context)
     # Only one ANNUAL flow exists; the quarter can never substitute (no TTM).
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_PRIOR_PERIOD
@@ -196,7 +196,7 @@ def test_yoy_quarterly_flow_never_used() -> None:
 
 def test_yoy_prior_year_missing() -> None:
     context = ctx(flow("revenue", "1200", END_2024, start=START_2024))
-    result = DEFS["revenue_yoy"].compute(context)
+    result = DEFS["revenue_year_over_year_growth"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_PRIOR_PERIOD
 
@@ -208,7 +208,7 @@ def test_yoy_fiscal_month_change_period_end_outside_window() -> None:
         flow("revenue", "1200", END_2024, start=START_2024),
         flow("revenue", "1000", date(2024, 3, 31), start=date(2023, 4, 1), role="comparative"),
     )
-    result = DEFS["revenue_yoy"].compute(context)
+    result = DEFS["revenue_year_over_year_growth"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_PRIOR_PERIOD
 
@@ -223,7 +223,7 @@ def test_yoy_fiscal_month_change_transition_period_incompatible() -> None:
     )
     assert (END_2024 - END_2023).days == 366  # gap window passes
     assert (END_2023 - date(2023, 4, 1)).days == 274  # but duration is 9 months
-    result = DEFS["revenue_yoy"].compute(context)
+    result = DEFS["revenue_year_over_year_growth"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_INCOMPATIBLE_DURATION
 
@@ -240,7 +240,7 @@ def test_yoy_missing_period_start_is_incompatible() -> None:
         receipt_no=RECEIPT_2024,
     )
     context = ctx(flow("revenue", "1200", END_2024, start=START_2024), unknown_duration)
-    result = DEFS["revenue_yoy"].compute(context)
+    result = DEFS["revenue_year_over_year_growth"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_INCOMPATIBLE_DURATION
 
@@ -250,7 +250,7 @@ def test_yoy_prior_zero_is_missing() -> None:
         flow("revenue", "1200", END_2024, start=START_2024),
         flow("revenue", "0", END_2023, start=START_2023, role="comparative"),
     )
-    result = DEFS["revenue_yoy"].compute(context)
+    result = DEFS["revenue_year_over_year_growth"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_ZERO_DENOMINATOR
 
@@ -258,10 +258,10 @@ def test_yoy_prior_zero_is_missing() -> None:
 def test_yoy_prior_negative_is_invalid_input() -> None:
     # A loss-making base flips the sign of the growth rate - not meaningful.
     context = ctx(
-        flow("operating_income", "50", END_2024, start=START_2024),
-        flow("operating_income", "-100", END_2023, start=START_2023, role="comparative"),
+        flow("operating_profit", "50", END_2024, start=START_2024),
+        flow("operating_profit", "-100", END_2023, start=START_2023, role="comparative"),
     )
-    result = DEFS["operating_income_yoy"].compute(context)
+    result = DEFS["operating_profit_year_over_year_growth"].compute(context)
     assert result.status == "invalid_input"
     assert result.reason_code == REASON_NEGATIVE_DENOMINATOR
 
@@ -272,7 +272,7 @@ def test_yoy_uses_latest_two_years_when_three_present() -> None:
         flow("revenue", "1000", END_2023, start=START_2023, role="comparative"),
         flow("revenue", "800", END_2022, start=START_2022, receipt_no=RECEIPT_2023),
     )
-    result = DEFS["revenue_yoy"].compute(context)
+    result = DEFS["revenue_year_over_year_growth"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("0.2")  # 2023 vs 2024, never 2022
     assert result.effective_date == END_2024
@@ -285,7 +285,7 @@ def test_yoy_conflicting_current_values_is_invalid_input() -> None:
         flow("revenue", "999", END_2024, start=START_2024, receipt_no=RECEIPT_2023),
         flow("revenue", "1000", END_2023, start=START_2023, role="comparative"),
     )
-    result = DEFS["revenue_yoy"].compute(context)
+    result = DEFS["revenue_year_over_year_growth"].compute(context)
     assert result.status == "invalid_input"
     assert result.reason_code == REASON_CONFLICTING_VALUES
 
@@ -299,7 +299,7 @@ def test_revenue_cagr_3y_hand_calculated() -> None:
         flow("revenue", "1100", END_2023, start=START_2023, role="comparative"),
         flow("revenue", "1000", END_2021, start=START_2021, receipt_no=RECEIPT_2022),
     )
-    result = DEFS["revenue_cagr_3y"].compute(context)
+    result = DEFS["revenue_compound_annual_growth_rate_3year"].compute(context)
     # Hand check: (1331/1000) ** (1/3) - 1 == 1.1 - 1 == 0.1 (1.331 == 1.1**3).
     expected = (Decimal("1331") / Decimal("1000")) ** (Decimal(1) / 3) - 1
     assert result.status == "ok"
@@ -314,7 +314,7 @@ def test_revenue_cagr_3y_decline() -> None:
         flow("revenue", "512", END_2024, start=START_2024),
         flow("revenue", "1000", END_2021, start=START_2021, receipt_no=RECEIPT_2022),
     )
-    result = DEFS["revenue_cagr_3y"].compute(context)
+    result = DEFS["revenue_compound_annual_growth_rate_3year"].compute(context)
     # Hand check: (512/1000) ** (1/3) - 1 == 0.8 - 1 == -0.2.
     expected = (Decimal("512") / Decimal("1000")) ** (Decimal(1) / 3) - 1
     assert result.status == "ok"
@@ -327,7 +327,7 @@ def test_revenue_cagr_3y_current_zero_is_minus_one() -> None:
         flow("revenue", "0", END_2024, start=START_2024),
         flow("revenue", "1000", END_2021, start=START_2021, receipt_no=RECEIPT_2022),
     )
-    result = DEFS["revenue_cagr_3y"].compute(context)
+    result = DEFS["revenue_compound_annual_growth_rate_3year"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("-1")
 
@@ -337,7 +337,7 @@ def test_revenue_cagr_3y_base_missing() -> None:
         flow("revenue", "1331", END_2024, start=START_2024),
         flow("revenue", "1100", END_2023, start=START_2023, role="comparative"),
     )
-    result = DEFS["revenue_cagr_3y"].compute(context)
+    result = DEFS["revenue_compound_annual_growth_rate_3year"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_PRIOR_PERIOD
 
@@ -347,7 +347,7 @@ def test_revenue_cagr_3y_base_zero_is_missing() -> None:
         flow("revenue", "100", END_2024, start=START_2024),
         flow("revenue", "0", END_2021, start=START_2021, receipt_no=RECEIPT_2022),
     )
-    result = DEFS["revenue_cagr_3y"].compute(context)
+    result = DEFS["revenue_compound_annual_growth_rate_3year"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_ZERO_DENOMINATOR
 
@@ -357,7 +357,7 @@ def test_revenue_cagr_3y_base_negative_is_invalid_input() -> None:
         flow("revenue", "100", END_2024, start=START_2024),
         flow("revenue", "-1000", END_2021, start=START_2021, receipt_no=RECEIPT_2022),
     )
-    result = DEFS["revenue_cagr_3y"].compute(context)
+    result = DEFS["revenue_compound_annual_growth_rate_3year"].compute(context)
     assert result.status == "invalid_input"
     assert result.reason_code == REASON_NEGATIVE_DENOMINATOR
 
@@ -369,7 +369,7 @@ def test_revenue_cagr_3y_current_negative_is_invalid_input() -> None:
         flow("revenue", "-100", END_2024, start=START_2024),
         flow("revenue", "1000", END_2021, start=START_2021, receipt_no=RECEIPT_2022),
     )
-    result = DEFS["revenue_cagr_3y"].compute(context)
+    result = DEFS["revenue_compound_annual_growth_rate_3year"].compute(context)
     assert result.status == "invalid_input"
     assert result.reason_code == REASON_NEGATIVE_FLOW_VALUE
 
@@ -379,7 +379,7 @@ def test_revenue_cagr_3y_incompatible_durations() -> None:
         flow("revenue", "1331", END_2024, start=START_2024),
         flow("revenue", "1000", END_2021, start=date(2021, 7, 1), receipt_no=RECEIPT_2022),
     )
-    result = DEFS["revenue_cagr_3y"].compute(context)
+    result = DEFS["revenue_compound_annual_growth_rate_3year"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_INCOMPATIBLE_DURATION
 
@@ -388,8 +388,8 @@ def test_revenue_cagr_3y_incompatible_durations() -> None:
 
 
 def test_operating_cf_passthrough() -> None:
-    context = ctx(flow("operating_cf", "250", END_2024, start=START_2024))
-    result = DEFS["operating_cf"].compute(context)
+    context = ctx(flow("operating_cash_flow", "250", END_2024, start=START_2024))
+    result = DEFS["operating_cash_flow"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("250")
     assert result.unit == "KRW"  # statement currency, not a ratio
@@ -397,15 +397,15 @@ def test_operating_cf_passthrough() -> None:
 
 
 def test_operating_cf_negative_is_ok() -> None:
-    context = ctx(flow("operating_cf", "-30", END_2024, start=START_2024))
-    result = DEFS["operating_cf"].compute(context)
+    context = ctx(flow("operating_cash_flow", "-30", END_2024, start=START_2024))
+    result = DEFS["operating_cash_flow"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("-30")
 
 
 def test_operating_cf_missing() -> None:
     context = ctx(flow("revenue", "100", END_2024, start=START_2024))
-    result = DEFS["operating_cf"].compute(context)
+    result = DEFS["operating_cash_flow"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_METRIC
     assert result.unit == ""  # no observation -> no currency to report
@@ -414,10 +414,10 @@ def test_operating_cf_missing() -> None:
 def test_fcf_hand_calculated_negative_capex() -> None:
     # DART convention: 유형자산의 취득 is stored as a NEGATIVE outflow.
     context = ctx(
-        flow("operating_cf", "250", END_2024, start=START_2024),
-        flow("capex", "-80", END_2024, start=START_2024),
+        flow("operating_cash_flow", "250", END_2024, start=START_2024),
+        flow("purchase_of_property_plant_and_equipment", "-80", END_2024, start=START_2024),
     )
-    result = DEFS["fcf"].compute(context)
+    result = DEFS["free_cash_flow"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("170")  # 250 - abs(-80)
     assert result.unit == "KRW"
@@ -430,29 +430,31 @@ def test_fcf_positive_capex_sign_variant_same_result_and_logged(
     # Adversarial sign variant: a POSITIVE raw capex breaks the convention.
     # abs() must yield the identical FCF, and the anomaly must hit the log.
     context = ctx(
-        flow("operating_cf", "250", END_2024, start=START_2024),
-        flow("capex", "80", END_2024, start=START_2024),
+        flow("operating_cash_flow", "250", END_2024, start=START_2024),
+        flow("purchase_of_property_plant_and_equipment", "80", END_2024, start=START_2024),
     )
     with caplog.at_level(logging.INFO, logger="mystock.indicators.formulas"):
-        result = DEFS["fcf"].compute(context)
+        result = DEFS["free_cash_flow"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("170")
-    assert any("capex raw value positive" in record.message for record in caplog.records)
+    assert any(
+        "raw value positive" in record.message for record in caplog.records
+    )
 
 
 def test_fcf_zero_capex() -> None:
     context = ctx(
-        flow("operating_cf", "250", END_2024, start=START_2024),
-        flow("capex", "0", END_2024, start=START_2024),
+        flow("operating_cash_flow", "250", END_2024, start=START_2024),
+        flow("purchase_of_property_plant_and_equipment", "0", END_2024, start=START_2024),
     )
-    result = DEFS["fcf"].compute(context)
+    result = DEFS["free_cash_flow"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("250")
 
 
 def test_fcf_missing_capex() -> None:
-    context = ctx(flow("operating_cf", "250", END_2024, start=START_2024))
-    result = DEFS["fcf"].compute(context)
+    context = ctx(flow("operating_cash_flow", "250", END_2024, start=START_2024))
+    result = DEFS["free_cash_flow"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_METRIC
 
@@ -460,21 +462,33 @@ def test_fcf_missing_capex() -> None:
 def test_fcf_capex_other_period_not_used() -> None:
     # capex exists only for the PRIOR year - it must not pair with current CF.
     context = ctx(
-        flow("operating_cf", "250", END_2024, start=START_2024),
-        flow("capex", "-80", END_2023, start=START_2023, role="comparative"),
+        flow("operating_cash_flow", "250", END_2024, start=START_2024),
+        flow(
+            "purchase_of_property_plant_and_equipment",
+            "-80",
+            END_2023,
+            start=START_2023,
+            role="comparative",
+        ),
     )
-    result = DEFS["fcf"].compute(context)
+    result = DEFS["free_cash_flow"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_METRIC
 
 
 def test_fcf_conflicting_capex_is_invalid_input() -> None:
     context = ctx(
-        flow("operating_cf", "250", END_2024, start=START_2024),
-        flow("capex", "-80", END_2024, start=START_2024),
-        flow("capex", "-85", END_2024, start=START_2024, receipt_no=RECEIPT_2023),
+        flow("operating_cash_flow", "250", END_2024, start=START_2024),
+        flow("purchase_of_property_plant_and_equipment", "-80", END_2024, start=START_2024),
+        flow(
+            "purchase_of_property_plant_and_equipment",
+            "-85",
+            END_2024,
+            start=START_2024,
+            receipt_no=RECEIPT_2023,
+        ),
     )
-    result = DEFS["fcf"].compute(context)
+    result = DEFS["free_cash_flow"].compute(context)
     assert result.status == "invalid_input"
     assert result.reason_code == REASON_CONFLICTING_VALUES
 
@@ -482,11 +496,11 @@ def test_fcf_conflicting_capex_is_invalid_input() -> None:
 def test_fcf_financial_sector_not_applicable() -> None:
     # No arbitrary FCF definition for banks/insurers (plan todo 12).
     context = ctx(
-        flow("operating_cf", "250", END_2024, start=START_2024),
-        flow("capex", "-80", END_2024, start=START_2024),
+        flow("operating_cash_flow", "250", END_2024, start=START_2024),
+        flow("purchase_of_property_plant_and_equipment", "-80", END_2024, start=START_2024),
         industry_code="641",
     )
-    result = DEFS["fcf"].compute(context)
+    result = DEFS["free_cash_flow"].compute(context)
     assert result.status == "not_applicable"
     assert result.reason_code == REASON_NOT_APPLICABLE_SECTOR
     assert result.value is None
@@ -494,10 +508,10 @@ def test_fcf_financial_sector_not_applicable() -> None:
 
 def test_cf_to_net_income_hand_calculated() -> None:
     context = ctx(
-        flow("operating_cf", "250", END_2024, start=START_2024),
+        flow("operating_cash_flow", "250", END_2024, start=START_2024),
         flow("net_income", "100", END_2024, start=START_2024),
     )
-    result = DEFS["cf_to_net_income"].compute(context)
+    result = DEFS["operating_cash_flow_to_net_income"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("2.5")
     assert result.unit == UNIT_RATIO
@@ -505,20 +519,20 @@ def test_cf_to_net_income_hand_calculated() -> None:
 
 def test_cf_to_net_income_zero_denominator() -> None:
     context = ctx(
-        flow("operating_cf", "250", END_2024, start=START_2024),
+        flow("operating_cash_flow", "250", END_2024, start=START_2024),
         flow("net_income", "0", END_2024, start=START_2024),
     )
-    result = DEFS["cf_to_net_income"].compute(context)
+    result = DEFS["operating_cash_flow_to_net_income"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_ZERO_DENOMINATOR
 
 
 def test_cf_to_net_income_negative_denominator() -> None:
     context = ctx(
-        flow("operating_cf", "250", END_2024, start=START_2024),
+        flow("operating_cash_flow", "250", END_2024, start=START_2024),
         flow("net_income", "-100", END_2024, start=START_2024),
     )
-    result = DEFS["cf_to_net_income"].compute(context)
+    result = DEFS["operating_cash_flow_to_net_income"].compute(context)
     assert result.status == "invalid_input"
     assert result.reason_code == REASON_NEGATIVE_DENOMINATOR
 
@@ -531,7 +545,7 @@ def test_per_hand_calculated() -> None:
         flow("net_income", "250", END_2024, start=START_2024),
         market=(mkt("5000"),),
     )
-    result = DEFS["per"].compute(context)
+    result = DEFS["price_to_earnings_ratio"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("20")  # 5000 / 250
     assert result.effective_date == TRADE_DATE  # the marcap date is what PER describes
@@ -539,8 +553,8 @@ def test_per_hand_calculated() -> None:
 
 
 def test_pbr_hand_calculated() -> None:
-    context = ctx(obs("equity", "2500", END_2024), market=(mkt("5000"),))
-    result = DEFS["pbr"].compute(context)
+    context = ctx(obs("total_equity", "2500", END_2024), market=(mkt("5000"),))
+    result = DEFS["price_to_book_ratio"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("2")
 
@@ -550,17 +564,17 @@ def test_psr_hand_calculated() -> None:
         flow("revenue", "10000", END_2024, start=START_2024),
         market=(mkt("5000"),),
     )
-    result = DEFS["psr"].compute(context)
+    result = DEFS["price_to_sales_ratio"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("0.5")
 
 
 def test_pcr_hand_calculated() -> None:
     context = ctx(
-        flow("operating_cf", "500", END_2024, start=START_2024),
+        flow("operating_cash_flow", "500", END_2024, start=START_2024),
         market=(mkt("5000"),),
     )
-    result = DEFS["pcr"].compute(context)
+    result = DEFS["price_to_cash_flow_ratio"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("10")
 
@@ -572,7 +586,7 @@ def test_per_negative_earnings_is_missing() -> None:
         flow("net_income", "-250", END_2024, start=START_2024),
         market=(mkt("5000"),),
     )
-    result = DEFS["per"].compute(context)
+    result = DEFS["price_to_earnings_ratio"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_NEGATIVE_DENOMINATOR
     assert result.value is None
@@ -583,32 +597,37 @@ def test_per_zero_earnings_is_missing() -> None:
         flow("net_income", "0", END_2024, start=START_2024),
         market=(mkt("5000"),),
     )
-    result = DEFS["per"].compute(context)
+    result = DEFS["price_to_earnings_ratio"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_ZERO_DENOMINATOR
 
 
 def test_pbr_negative_equity_is_missing() -> None:
     # Adversarial: capital impairment -> PBR meaningless -> missing.
-    context = ctx(obs("equity", "-2500", END_2024), market=(mkt("5000"),))
-    result = DEFS["pbr"].compute(context)
+    context = ctx(obs("total_equity", "-2500", END_2024), market=(mkt("5000"),))
+    result = DEFS["price_to_book_ratio"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_NEGATIVE_DENOMINATOR
 
 
 def test_pcr_negative_operating_cf_is_missing() -> None:
     context = ctx(
-        flow("operating_cf", "-500", END_2024, start=START_2024),
+        flow("operating_cash_flow", "-500", END_2024, start=START_2024),
         market=(mkt("5000"),),
     )
-    result = DEFS["pcr"].compute(context)
+    result = DEFS["price_to_cash_flow_ratio"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_NEGATIVE_DENOMINATOR
 
 
 def test_valuation_missing_market_data() -> None:
     context = ctx(flow("net_income", "250", END_2024, start=START_2024))
-    for code in ("per", "pbr", "psr", "pcr"):
+    for code in (
+        "price_to_earnings_ratio",
+        "price_to_book_ratio",
+        "price_to_sales_ratio",
+        "price_to_cash_flow_ratio",
+    ):
         result = DEFS[code].compute(context)
         assert result.status == "missing"
         assert result.reason_code == REASON_MISSING_MARKET_DATA
@@ -620,7 +639,7 @@ def test_valuation_ohlcv_only_point_is_missing_market_data() -> None:
         flow("net_income", "250", END_2024, start=START_2024),
         market=(mkt(None),),
     )
-    result = DEFS["per"].compute(context)
+    result = DEFS["price_to_earnings_ratio"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_MARKET_DATA
 
@@ -630,7 +649,7 @@ def test_valuation_uses_latest_marcap_point() -> None:
         flow("net_income", "250", END_2024, start=START_2024),
         market=(mkt("4000", date(2025, 5, 31)), mkt("5000", TRADE_DATE)),
     )
-    result = DEFS["per"].compute(context)
+    result = DEFS["price_to_earnings_ratio"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("20")
     assert result.effective_date == TRADE_DATE
@@ -641,7 +660,7 @@ def test_valuation_skips_ohlcv_point_for_older_marcap() -> None:
         flow("net_income", "250", END_2024, start=START_2024),
         market=(mkt("5000", date(2025, 5, 31)), mkt(None, TRADE_DATE)),
     )
-    result = DEFS["per"].compute(context)
+    result = DEFS["price_to_earnings_ratio"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("20")
     assert result.effective_date == date(2025, 5, 31)
@@ -652,7 +671,7 @@ def test_valuation_conflicting_marcap_same_date_is_invalid_input() -> None:
         flow("net_income", "250", END_2024, start=START_2024),
         market=(mkt("5000"), mkt("5001")),
     )
-    result = DEFS["per"].compute(context)
+    result = DEFS["price_to_earnings_ratio"].compute(context)
     assert result.status == "invalid_input"
     assert result.reason_code == REASON_CONFLICTING_VALUES
 
@@ -663,14 +682,14 @@ def test_valuation_nonpositive_marcap_is_invalid_input() -> None:
             flow("net_income", "250", END_2024, start=START_2024),
             market=(mkt(market_cap),),
         )
-        result = DEFS["per"].compute(context)
+        result = DEFS["price_to_earnings_ratio"].compute(context)
         assert result.status == "invalid_input"
         assert result.reason_code == REASON_INVALID_MARKET_CAP
 
 
 def test_valuation_missing_denominator_metric() -> None:
     context = ctx(market=(mkt("5000"),))
-    result = DEFS["per"].compute(context)
+    result = DEFS["price_to_earnings_ratio"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_METRIC
 
@@ -685,22 +704,22 @@ def fscore_metrics(cfo_2024: str = "250") -> tuple[MetricObservation, ...]:
         flow("revenue", "1200", END_2024, start=START_2024),
         flow("gross_profit", "480", END_2024, start=START_2024),
         flow("net_income", "210", END_2024, start=START_2024),
-        flow("operating_cf", cfo_2024, END_2024, start=START_2024),
-        obs("assets", "2200", END_2024),
-        obs("equity", "1000", END_2024),
-        obs("liabilities", "1200", END_2024),
+        flow("operating_cash_flow", cfo_2024, END_2024, start=START_2024),
+        obs("total_assets", "2200", END_2024),
+        obs("total_equity", "1000", END_2024),
+        obs("total_liabilities", "1200", END_2024),
         obs("current_assets", "340", END_2024),
         obs("current_liabilities", "160", END_2024),
         flow("revenue", "1000", END_2023, start=START_2023, role="comparative"),
         flow("gross_profit", "380", END_2023, start=START_2023, role="comparative"),
         flow("net_income", "162", END_2023, start=START_2023, role="comparative"),
-        obs("assets", "2000", END_2023, role="comparative"),
-        obs("equity", "800", END_2023, role="comparative"),
-        obs("liabilities", "1200", END_2023, role="comparative"),
+        obs("total_assets", "2000", END_2023, role="comparative"),
+        obs("total_equity", "800", END_2023, role="comparative"),
+        obs("total_liabilities", "1200", END_2023, role="comparative"),
         obs("current_assets", "300", END_2023, role="comparative"),
         obs("current_liabilities", "150", END_2023, role="comparative"),
         # FY2023 filing: 전기(2022) balance, needed for prior-year averages.
-        obs("assets", "1600", END_2022, role="comparative", receipt_no=RECEIPT_2023),
+        obs("total_assets", "1600", END_2022, role="comparative", receipt_no=RECEIPT_2023),
     )
 
 
@@ -735,7 +754,7 @@ def test_fscore_full_marks() -> None:
     assert all(item.status == "ok" for item in items.values())
     assert all(item.value == Decimal(1) for item in items.values())
     assert all(item.unit == "boolean" for item in items.values())
-    result = DEFS["f_score"].compute(context)
+    result = DEFS["piotroski_f_score"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal(8)
     assert result.unit == "score"
@@ -760,7 +779,7 @@ def test_fscore_one_item_fails() -> None:
     context = ctx(*fscore_metrics(cfo_2024="200"))
     assert DEFS["f_cfo_positive"].compute(context).value == Decimal(1)
     assert DEFS["f_cfo_above_net_income"].compute(context).value == Decimal(0)
-    result = DEFS["f_score"].compute(context)
+    result = DEFS["piotroski_f_score"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal(7)
 
@@ -772,10 +791,10 @@ def test_fscore_missing_comparison_year() -> None:
         flow("revenue", "1200", END_2024, start=START_2024),
         flow("gross_profit", "480", END_2024, start=START_2024),
         flow("net_income", "210", END_2024, start=START_2024),
-        flow("operating_cf", "250", END_2024, start=START_2024),
-        obs("assets", "2200", END_2024),
-        obs("equity", "1000", END_2024),
-        obs("liabilities", "1200", END_2024),
+        flow("operating_cash_flow", "250", END_2024, start=START_2024),
+        obs("total_assets", "2200", END_2024),
+        obs("total_equity", "1000", END_2024),
+        obs("total_liabilities", "1200", END_2024),
         obs("current_assets", "340", END_2024),
         obs("current_liabilities", "160", END_2024),
     )
@@ -797,7 +816,7 @@ def test_fscore_missing_comparison_year() -> None:
         item = DEFS[code].compute(context)
         assert item.status == "missing"
         assert item.reason_code == REASON_MISSING_PRIOR_PERIOD
-    result = DEFS["f_score"].compute(context)
+    result = DEFS["piotroski_f_score"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_PRIOR_PERIOD
     assert result.value is None
@@ -815,15 +834,15 @@ def test_fscore_financial_sector_not_applicable() -> None:
     assert liquidity_item.reason_code == REASON_NOT_APPLICABLE_SECTOR
     # Non-leverage items still evaluate for financial firms.
     assert DEFS["f_roa_positive"].compute(context).status == "ok"
-    result = DEFS["f_score"].compute(context)
+    result = DEFS["piotroski_f_score"].compute(context)
     assert result.status == "not_applicable"
     assert result.reason_code == REASON_NOT_APPLICABLE_SECTOR
     assert result.value is None
 
 
 def test_fscore_no_annual_flows_is_missing() -> None:
-    context = ctx(obs("assets", "2200", END_2024), obs("assets", "2000", END_2023))
-    result = DEFS["f_score"].compute(context)
+    context = ctx(obs("total_assets", "2200", END_2024), obs("total_assets", "2000", END_2023))
+    result = DEFS["piotroski_f_score"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_METRIC
 
@@ -838,7 +857,7 @@ def test_fscore_item_invalid_input_propagates() -> None:
     item = DEFS["f_gross_margin_improving"].compute(context)
     assert item.status == "invalid_input"
     assert item.reason_code == REASON_CONFLICTING_VALUES
-    result = DEFS["f_score"].compute(context)
+    result = DEFS["piotroski_f_score"].compute(context)
     assert result.status == "invalid_input"
     assert result.reason_code == REASON_CONFLICTING_VALUES
 
@@ -848,19 +867,19 @@ def test_fscore_item_invalid_input_propagates() -> None:
 
 def test_catalog_b_shape_matches_engine_contract() -> None:
     assert CATALOG_B_CODES == (
-        "revenue_yoy",
-        "operating_income_yoy",
-        "net_income_yoy",
-        "revenue_cagr_3y",
-        "operating_cf",
-        "fcf",
-        "cf_to_net_income",
-        "per",
-        "pbr",
-        "psr",
-        "pcr",
+        "revenue_year_over_year_growth",
+        "operating_profit_year_over_year_growth",
+        "net_income_year_over_year_growth",
+        "revenue_compound_annual_growth_rate_3year",
+        "operating_cash_flow",
+        "free_cash_flow",
+        "operating_cash_flow_to_net_income",
+        "price_to_earnings_ratio",
+        "price_to_book_ratio",
+        "price_to_sales_ratio",
+        "price_to_cash_flow_ratio",
         *F_SCORE_ITEM_CODES,
-        "f_score",
+        "piotroski_f_score",
     )
     assert FORMULA_SET_VERSION == "1"  # catalogs A and B are one formula set
     for definition in CATALOG_B:
@@ -872,9 +891,9 @@ def test_catalog_b_shape_matches_engine_contract() -> None:
 def test_compute_company_indicators_runs_whole_catalog_b() -> None:
     context = ctx(
         *fscore_metrics(),
-        flow("operating_income", "150", END_2024, start=START_2024),
-        flow("operating_income", "100", END_2023, start=START_2023, role="comparative"),
-        flow("capex", "-80", END_2024, start=START_2024),
+        flow("operating_profit", "150", END_2024, start=START_2024),
+        flow("operating_profit", "100", END_2023, start=START_2023, role="comparative"),
+        flow("purchase_of_property_plant_and_equipment", "-80", END_2024, start=START_2024),
         flow("revenue", "800", END_2021, start=START_2021, receipt_no=RECEIPT_2022),
         market=(mkt("5000"),),
     )
@@ -959,5 +978,5 @@ def test_end_to_end_from_facts_to_fcf_and_yoy() -> None:
     resolutions = AccountResolver().resolve(facts)
     assert all(r.status == "resolved" for r in resolutions)
     context = ctx(*metric_observations(resolutions))
-    assert DEFS["fcf"].compute(context).value == Decimal("170")
-    assert DEFS["revenue_yoy"].compute(context).value == Decimal("0.2")
+    assert DEFS["free_cash_flow"].compute(context).value == Decimal("170")
+    assert DEFS["revenue_year_over_year_growth"].compute(context).value == Decimal("0.2")

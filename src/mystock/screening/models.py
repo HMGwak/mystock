@@ -31,7 +31,7 @@ class FilterRule:
 
     ``operand_upper`` is only meaningful for ``between``, defined as
     lower-EXCLUSIVE / upper-INCLUSIVE: operand < value <= operand_upper
-    (matches the scorecard notation "0 < per <= 15"). ``missing`` is the
+    (matches the scorecard notation "0 < price_to_earnings_ratio <= 15"). ``missing`` is the
     policy applied when the indicator has no usable value (no row or
     status != 'ok'):
 

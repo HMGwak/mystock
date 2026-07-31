@@ -90,10 +90,10 @@ def ctx(*metrics: MetricObservation, industry_code: str | None = "26") -> Indica
 def test_roe_hand_calculated() -> None:
     context = ctx(
         flow("net_income", "120"),
-        obs("equity", "1000", CURRENT_END),
-        obs("equity", "800", PRIOR_END, role="comparative"),
+        obs("total_equity", "1000", CURRENT_END),
+        obs("total_equity", "800", PRIOR_END, role="comparative"),
     )
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     # Average rule verified explicitly: (전기말 800 + 당기말 1000) / 2 = 900.
     expected_avg_equity = (Decimal("800") + Decimal("1000")) / 2
     assert expected_avg_equity == Decimal("900")
@@ -108,17 +108,17 @@ def test_roe_hand_calculated() -> None:
 def test_roe_negative_net_income_stays_ok() -> None:
     context = ctx(
         flow("net_income", "-50"),
-        obs("equity", "1000", CURRENT_END),
-        obs("equity", "800", PRIOR_END),
+        obs("total_equity", "1000", CURRENT_END),
+        obs("total_equity", "800", PRIOR_END),
     )
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("-50") / Decimal("900")
 
 
 def test_roe_prior_equity_missing() -> None:
-    context = ctx(flow("net_income", "120"), obs("equity", "1000", CURRENT_END))
-    result = DEFS["roe"].compute(context)
+    context = ctx(flow("net_income", "120"), obs("total_equity", "1000", CURRENT_END))
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_PRIOR_PERIOD
     assert result.value is None
@@ -128,10 +128,10 @@ def test_roe_quarter_end_instant_is_not_a_prior() -> None:
     # A Q3 instant (gap ~92 days) must never be averaged as the prior annual end.
     context = ctx(
         flow("net_income", "120"),
-        obs("equity", "1000", CURRENT_END),
-        obs("equity", "950", date(2024, 9, 30)),
+        obs("total_equity", "1000", CURRENT_END),
+        obs("total_equity", "950", date(2024, 9, 30)),
     )
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_PRIOR_PERIOD
 
@@ -140,11 +140,11 @@ def test_roe_skips_semiannual_instant_for_year_ago_prior() -> None:
     # Half-year instant (184d gap) is excluded; the 366d-gap year end wins.
     context = ctx(
         flow("net_income", "120"),
-        obs("equity", "1000", CURRENT_END),
-        obs("equity", "900", date(2024, 6, 30)),
-        obs("equity", "800", PRIOR_END, role="comparative"),
+        obs("total_equity", "1000", CURRENT_END),
+        obs("total_equity", "900", date(2024, 6, 30)),
+        obs("total_equity", "800", PRIOR_END, role="comparative"),
     )
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("120") / Decimal("900")
 
@@ -153,10 +153,10 @@ def test_roe_zero_average_equity_is_missing() -> None:
     # QA failure case: equity = 0 -> missing + reason_code, never 0/0 = 0.
     context = ctx(
         flow("net_income", "120"),
-        obs("equity", "0", CURRENT_END),
-        obs("equity", "0", PRIOR_END),
+        obs("total_equity", "0", CURRENT_END),
+        obs("total_equity", "0", PRIOR_END),
     )
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_ZERO_DENOMINATOR
 
@@ -165,17 +165,17 @@ def test_roe_negative_equity_is_invalid_input() -> None:
     # Adversarial: capital impairment makes the ratio meaningless.
     context = ctx(
         flow("net_income", "120"),
-        obs("equity", "-1000", CURRENT_END),
-        obs("equity", "-800", PRIOR_END),
+        obs("total_equity", "-1000", CURRENT_END),
+        obs("total_equity", "-800", PRIOR_END),
     )
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "invalid_input"
     assert result.reason_code == REASON_NEGATIVE_DENOMINATOR
 
 
 def test_roe_missing_net_income() -> None:
-    context = ctx(obs("equity", "1000", CURRENT_END), obs("equity", "800", PRIOR_END))
-    result = DEFS["roe"].compute(context)
+    context = ctx(obs("total_equity", "1000", CURRENT_END), obs("total_equity", "800", PRIOR_END))
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_METRIC
 
@@ -184,10 +184,10 @@ def test_roe_quarterly_flow_never_used() -> None:
     # Only a quarterly net_income exists -> no annual flow -> missing (no TTM).
     context = ctx(
         obs("net_income", "90", date(2024, 9, 30), semantics="quarter"),
-        obs("equity", "1000", CURRENT_END),
-        obs("equity", "800", PRIOR_END),
+        obs("total_equity", "1000", CURRENT_END),
+        obs("total_equity", "800", PRIOR_END),
     )
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_METRIC
 
@@ -198,18 +198,18 @@ def test_roe_quarterly_flow_never_used() -> None:
 def test_roa_hand_calculated() -> None:
     context = ctx(
         flow("net_income", "60"),
-        obs("assets", "2000", CURRENT_END),
-        obs("assets", "1600", PRIOR_END),
+        obs("total_assets", "2000", CURRENT_END),
+        obs("total_assets", "1600", PRIOR_END),
     )
-    result = DEFS["roa"].compute(context)
+    result = DEFS["return_on_assets"].compute(context)
     assert (Decimal("1600") + Decimal("2000")) / 2 == Decimal("1800")
     assert result.status == "ok"
     assert result.value == Decimal("60") / Decimal("1800")
 
 
 def test_roa_prior_assets_missing() -> None:
-    context = ctx(flow("net_income", "60"), obs("assets", "2000", CURRENT_END))
-    result = DEFS["roa"].compute(context)
+    context = ctx(flow("net_income", "60"), obs("total_assets", "2000", CURRENT_END))
+    result = DEFS["return_on_assets"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_PRIOR_PERIOD
 
@@ -218,43 +218,43 @@ def test_roa_prior_assets_missing() -> None:
 
 
 def test_operating_margin_hand_calculated() -> None:
-    context = ctx(flow("operating_income", "150"), flow("revenue", "1000"))
-    result = DEFS["operating_margin"].compute(context)
+    context = ctx(flow("operating_profit", "150"), flow("revenue", "1000"))
+    result = DEFS["operating_profit_margin"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("0.15")
 
 
 def test_operating_margin_loss() -> None:
-    context = ctx(flow("operating_income", "-20"), flow("revenue", "400"))
-    result = DEFS["operating_margin"].compute(context)
+    context = ctx(flow("operating_profit", "-20"), flow("revenue", "400"))
+    result = DEFS["operating_profit_margin"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("-0.05")
 
 
 def test_net_margin_hand_calculated() -> None:
     context = ctx(flow("net_income", "75"), flow("revenue", "1500"))
-    result = DEFS["net_margin"].compute(context)
+    result = DEFS["net_profit_margin"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("0.05")
 
 
 def test_net_margin_zero_revenue_is_missing() -> None:
     context = ctx(flow("net_income", "75"), flow("revenue", "0"))
-    result = DEFS["net_margin"].compute(context)
+    result = DEFS["net_profit_margin"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_ZERO_DENOMINATOR
 
 
 def test_gross_margin_hand_calculated() -> None:
     context = ctx(flow("gross_profit", "400"), flow("revenue", "1000"))
-    result = DEFS["gross_margin"].compute(context)
+    result = DEFS["gross_profit_margin"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("0.4")
 
 
 def test_gross_margin_missing_gross_profit() -> None:
     context = ctx(flow("revenue", "1000"))
-    result = DEFS["gross_margin"].compute(context)
+    result = DEFS["gross_profit_margin"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_MISSING_METRIC
 
@@ -264,10 +264,10 @@ def test_margins_use_latest_annual_flow_when_two_years_present() -> None:
     context = ctx(
         flow("revenue", "1000", CURRENT_END),
         flow("revenue", "800", PRIOR_END, role="comparative"),
-        flow("operating_income", "150", CURRENT_END),
-        flow("operating_income", "80", PRIOR_END, role="comparative"),
+        flow("operating_profit", "150", CURRENT_END),
+        flow("operating_profit", "80", PRIOR_END, role="comparative"),
     )
-    result = DEFS["operating_margin"].compute(context)
+    result = DEFS["operating_profit_margin"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("0.15")
     assert result.effective_date == CURRENT_END
@@ -278,20 +278,20 @@ def test_margins_use_latest_annual_flow_when_two_years_present() -> None:
 
 def test_debt_ratio_hand_calculated() -> None:
     context = ctx(
-        obs("liabilities", "600", CURRENT_END),
-        obs("equity", "400", CURRENT_END),
+        obs("total_liabilities", "600", CURRENT_END),
+        obs("total_equity", "400", CURRENT_END),
     )
-    result = DEFS["debt_ratio"].compute(context)
+    result = DEFS["debt_to_equity_ratio"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("1.5")
 
 
 def test_debt_ratio_zero_equity_is_missing() -> None:
     context = ctx(
-        obs("liabilities", "600", CURRENT_END),
-        obs("equity", "0", CURRENT_END),
+        obs("total_liabilities", "600", CURRENT_END),
+        obs("total_equity", "0", CURRENT_END),
     )
-    result = DEFS["debt_ratio"].compute(context)
+    result = DEFS["debt_to_equity_ratio"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_ZERO_DENOMINATOR
 
@@ -299,11 +299,11 @@ def test_debt_ratio_zero_equity_is_missing() -> None:
 def test_debt_ratio_financial_sector_not_applicable() -> None:
     # KSIC 641 = 은행 (division 64).
     context = ctx(
-        obs("liabilities", "600", CURRENT_END),
-        obs("equity", "400", CURRENT_END),
+        obs("total_liabilities", "600", CURRENT_END),
+        obs("total_equity", "400", CURRENT_END),
         industry_code="641",
     )
-    result = DEFS["debt_ratio"].compute(context)
+    result = DEFS["debt_to_equity_ratio"].compute(context)
     assert result.status == "not_applicable"
     assert result.reason_code == REASON_NOT_APPLICABLE_SECTOR
     assert result.value is None
@@ -337,27 +337,27 @@ def test_current_ratio_financial_sector_not_applicable() -> None:
 
 
 def test_interest_coverage_hand_calculated() -> None:
-    context = ctx(flow("operating_income", "200"), flow("interest_expense", "25"))
-    result = DEFS["interest_coverage"].compute(context)
+    context = ctx(flow("operating_profit", "200"), flow("finance_costs", "25"))
+    result = DEFS["interest_coverage_ratio"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("8")
 
 
 def test_interest_coverage_zero_expense_is_missing() -> None:
     # Coverage is undefined at zero interest expense; never substitute 0.
-    context = ctx(flow("operating_income", "200"), flow("interest_expense", "0"))
-    result = DEFS["interest_coverage"].compute(context)
+    context = ctx(flow("operating_profit", "200"), flow("finance_costs", "0"))
+    result = DEFS["interest_coverage_ratio"].compute(context)
     assert result.status == "missing"
     assert result.reason_code == REASON_ZERO_DENOMINATOR
 
 
 def test_interest_coverage_financial_sector_not_applicable() -> None:
     context = ctx(
-        flow("operating_income", "200"),
-        flow("interest_expense", "25"),
+        flow("operating_profit", "200"),
+        flow("finance_costs", "25"),
         industry_code="651",  # division 65 = 보험업
     )
-    result = DEFS["interest_coverage"].compute(context)
+    result = DEFS["interest_coverage_ratio"].compute(context)
     assert result.status == "not_applicable"
     assert result.reason_code == REASON_NOT_APPLICABLE_SECTOR
 
@@ -368,10 +368,10 @@ def test_interest_coverage_financial_sector_not_applicable() -> None:
 def test_asset_turnover_hand_calculated() -> None:
     context = ctx(
         flow("revenue", "1800"),
-        obs("assets", "2000", CURRENT_END),
-        obs("assets", "1600", PRIOR_END),
+        obs("total_assets", "2000", CURRENT_END),
+        obs("total_assets", "1600", PRIOR_END),
     )
-    result = DEFS["asset_turnover"].compute(context)
+    result = DEFS["asset_turnover_ratio"].compute(context)
     assert (Decimal("2000") + Decimal("1600")) / 2 == Decimal("1800")
     assert result.status == "ok"
     assert result.value == Decimal("1")
@@ -380,10 +380,10 @@ def test_asset_turnover_hand_calculated() -> None:
 def test_asset_turnover_hand_calculated_fraction() -> None:
     context = ctx(
         flow("revenue", "900"),
-        obs("assets", "900", CURRENT_END),
-        obs("assets", "700", PRIOR_END),
+        obs("total_assets", "900", CURRENT_END),
+        obs("total_assets", "700", PRIOR_END),
     )
-    result = DEFS["asset_turnover"].compute(context)
+    result = DEFS["asset_turnover_ratio"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("900") / Decimal("800")
     assert result.value == Decimal("1.125")
@@ -395,11 +395,11 @@ def test_asset_turnover_hand_calculated_fraction() -> None:
 def test_financial_sector_still_computes_roe() -> None:
     context = ctx(
         flow("net_income", "120"),
-        obs("equity", "1000", CURRENT_END),
-        obs("equity", "800", PRIOR_END),
+        obs("total_equity", "1000", CURRENT_END),
+        obs("total_equity", "800", PRIOR_END),
         industry_code="641",
     )
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("120") / Decimal("900")
 
@@ -410,10 +410,10 @@ def test_conflicting_values_same_period_end_is_invalid_input() -> None:
     context = ctx(
         flow("net_income", "120"),
         flow("net_income", "999", receipt_no="20250201000002"),
-        obs("equity", "1000", CURRENT_END),
-        obs("equity", "800", PRIOR_END),
+        obs("total_equity", "1000", CURRENT_END),
+        obs("total_equity", "800", PRIOR_END),
     )
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "invalid_input"
     assert result.reason_code == REASON_CONFLICTING_VALUES
 
@@ -423,10 +423,10 @@ def test_identical_duplicate_values_are_deduplicated() -> None:
     context = ctx(
         flow("net_income", "120"),
         flow("net_income", "120", receipt_no="20250201000002"),
-        obs("equity", "1000", CURRENT_END),
-        obs("equity", "800", PRIOR_END),
+        obs("total_equity", "1000", CURRENT_END),
+        obs("total_equity", "800", PRIOR_END),
     )
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("120") / Decimal("900")
 
@@ -434,11 +434,11 @@ def test_identical_duplicate_values_are_deduplicated() -> None:
 def test_result_metadata_and_evidence() -> None:
     context = ctx(
         flow("net_income", "120"),
-        obs("equity", "1000", CURRENT_END),
-        obs("equity", "800", PRIOR_END, receipt_no="20240101000001"),
+        obs("total_equity", "1000", CURRENT_END),
+        obs("total_equity", "800", PRIOR_END, receipt_no="20240101000001"),
     )
-    result = DEFS["roe"].compute(context)
-    assert result.code == "roe"
+    result = DEFS["return_on_equity"].compute(context)
+    assert result.code == "return_on_equity"
     assert result.formula_version == FORMULA_SET_VERSION
     assert result.subject == Subject(CorporationId(1))
     assert result.reason_code is None
@@ -448,15 +448,15 @@ def test_result_metadata_and_evidence() -> None:
 
 def test_catalog_a_shape_matches_future_engine_contract() -> None:
     assert CATALOG_A_CODES == (
-        "roe",
-        "roa",
-        "operating_margin",
-        "net_margin",
-        "gross_margin",
-        "debt_ratio",
+        "return_on_equity",
+        "return_on_assets",
+        "operating_profit_margin",
+        "net_profit_margin",
+        "gross_profit_margin",
+        "debt_to_equity_ratio",
         "current_ratio",
-        "interest_coverage",
-        "asset_turnover",
+        "interest_coverage_ratio",
+        "asset_turnover_ratio",
     )
     assert FORMULA_SET_VERSION == "1"
     for definition in CATALOG_A:
@@ -468,15 +468,15 @@ def test_catalog_a_shape_matches_future_engine_contract() -> None:
 def test_compute_company_indicators_runs_whole_catalog() -> None:
     context = ctx(
         flow("net_income", "120"),
-        flow("operating_income", "150"),
+        flow("operating_profit", "150"),
         flow("gross_profit", "400"),
         flow("revenue", "1000"),
-        flow("interest_expense", "25"),
-        obs("assets", "2000", CURRENT_END),
-        obs("assets", "1600", PRIOR_END),
-        obs("equity", "1000", CURRENT_END),
-        obs("equity", "800", PRIOR_END),
-        obs("liabilities", "600", CURRENT_END),
+        flow("finance_costs", "25"),
+        obs("total_assets", "2000", CURRENT_END),
+        obs("total_assets", "1600", PRIOR_END),
+        obs("total_equity", "1000", CURRENT_END),
+        obs("total_equity", "800", PRIOR_END),
+        obs("total_liabilities", "600", CURRENT_END),
         obs("current_assets", "300", CURRENT_END),
         obs("current_liabilities", "150", CURRENT_END),
     )
@@ -546,7 +546,7 @@ def test_end_to_end_from_facts_to_roe() -> None:
     ]
     resolutions = AccountResolver().resolve(facts)
     context = ctx(*metric_observations(resolutions))
-    result = DEFS["roe"].compute(context)
+    result = DEFS["return_on_equity"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("120") / Decimal("900")
     assert result.evidence_ids == ("20250101000001",)

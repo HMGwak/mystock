@@ -23,7 +23,9 @@ previous runs - every run is a full deterministic recompute from L1.
 
 Subject kinds (DDL partial unique indexes + CHECK constraints):
   - fundamentals -> subject_kind="corporation", subject_id=corporation.id
-  - valuation (per/pbr/psr/pcr, the only market-data consumers) ->
+  - valuation (price_to_earnings_ratio/price_to_book_ratio/
+    price_to_sales_ratio/price_to_cash_flow_ratio, the only market-data
+    consumers) ->
     subject_kind="security", subject_id=security.id, one set per linked
     security. A corporation with no linked security gets fundamentals only;
     a corporation with no profile computes with industry_code=None

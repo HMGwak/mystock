@@ -123,34 +123,34 @@ def _seed_corp(
 # terms:   roe 0.12>=0.1 (+0.25), f_score 7>=6 (+0.25), debt 0.5<1 (+0.2),
 #          per 10 in (0,15] (+0.15), fcf 100>0 (+0.15)  -> total 1.0 / max 1.0
 WINNER = {
-    "debt_ratio": ("0.5", "ok"),
+    "debt_to_equity_ratio": ("0.5", "ok"),
     "current_ratio": ("1.5", "ok"),
-    "operating_margin": ("0.1", "ok"),
-    "roe": ("0.12", "ok"),
-    "f_score": ("7", "ok"),
-    "per": ("10", "ok"),
-    "fcf": ("100", "ok"),
+    "operating_profit_margin": ("0.1", "ok"),
+    "return_on_equity": ("0.12", "ok"),
+    "piotroski_f_score": ("7", "ok"),
+    "price_to_earnings_ratio": ("10", "ok"),
+    "free_cash_flow": ("100", "ok"),
 }
 # "leveraged": debt 2.5 fails the <2 filter; scores only fcf term (0.15).
 LEVERAGED = {
-    "debt_ratio": ("2.5", "ok"),
+    "debt_to_equity_ratio": ("2.5", "ok"),
     "current_ratio": ("1.5", "ok"),
-    "operating_margin": ("0.1", "ok"),
-    "roe": ("0.05", "ok"),
-    "f_score": ("4", "ok"),
-    "per": ("30", "ok"),
-    "fcf": ("50", "ok"),
+    "operating_profit_margin": ("0.1", "ok"),
+    "return_on_equity": ("0.05", "ok"),
+    "piotroski_f_score": ("4", "ok"),
+    "price_to_earnings_ratio": ("30", "ok"),
+    "free_cash_flow": ("50", "ok"),
 }
 # "opaque": roe row status=missing -> term scores missing_score (0); still
 # passes filters and scores f_score (0.25) + debt (0.2) + per (0.15) = 0.60.
 OPAQUE = {
-    "debt_ratio": ("0.8", "ok"),
+    "debt_to_equity_ratio": ("0.8", "ok"),
     "current_ratio": ("2", "ok"),
-    "operating_margin": ("0.2", "ok"),
-    "roe": (None, "missing"),
-    "f_score": ("8", "ok"),
-    "per": ("12", "ok"),
-    "fcf": ("-10", "ok"),
+    "operating_profit_margin": ("0.2", "ok"),
+    "return_on_equity": (None, "missing"),
+    "piotroski_f_score": ("8", "ok"),
+    "price_to_earnings_ratio": ("12", "ok"),
+    "free_cash_flow": ("-10", "ok"),
 }
 
 
@@ -183,7 +183,9 @@ def test_filters_pass_and_fail(db_conn: sqlite3.Connection) -> None:
     assert results[corps["opaque"]][0] == 1
     assert results[corps["leveraged"]][0] == 0  # debt_ratio 2.5 fails filter
     debt_detail = next(
-        d for d in results[corps["leveraged"]][3]["filters"] if d["indicator"] == "debt_ratio"
+        d
+        for d in results[corps["leveraged"]][3]["filters"]
+        if d["indicator"] == "debt_to_equity_ratio"
     )
     assert debt_detail["outcome"] == "fail"
 
@@ -211,20 +213,36 @@ def test_same_spec_same_sha256() -> None:
         version="1",
         universe="default",
         filters=(
-            FilterRule("debt_ratio", "lt", Decimal("2")),
+            FilterRule("debt_to_equity_ratio", "lt", Decimal("2")),
             FilterRule("current_ratio", "gt", Decimal("1")),
-            FilterRule("operating_margin", "gt", Decimal("0")),
+            FilterRule("operating_profit_margin", "gt", Decimal("0")),
         ),
         terms=(
-            ScoreTerm("roe", Decimal("0.25"), FilterRule("roe", "gte", Decimal("0.1"))),
-            ScoreTerm("f_score", Decimal("0.25"), FilterRule("f_score", "gte", Decimal("6"))),
-            ScoreTerm("debt_ratio", Decimal("0.2"), FilterRule("debt_ratio", "lt", Decimal("1"))),
             ScoreTerm(
-                "per",
-                Decimal("0.15"),
-                FilterRule("per", "between", Decimal("0"), Decimal("15")),
+                "return_on_equity",
+                Decimal("0.25"),
+                FilterRule("return_on_equity", "gte", Decimal("0.1")),
             ),
-            ScoreTerm("fcf", Decimal("0.15"), FilterRule("fcf", "gt", Decimal("0"))),
+            ScoreTerm(
+                "piotroski_f_score",
+                Decimal("0.25"),
+                FilterRule("piotroski_f_score", "gte", Decimal("6")),
+            ),
+            ScoreTerm(
+                "debt_to_equity_ratio",
+                Decimal("0.2"),
+                FilterRule("debt_to_equity_ratio", "lt", Decimal("1")),
+            ),
+            ScoreTerm(
+                "price_to_earnings_ratio",
+                Decimal("0.15"),
+                FilterRule("price_to_earnings_ratio", "between", Decimal("0"), Decimal("15")),
+            ),
+            ScoreTerm(
+                "free_cash_flow",
+                Decimal("0.15"),
+                FilterRule("free_cash_flow", "gt", Decimal("0")),
+            ),
         ),
     )
     assert canonical_json(rebuilt) == canonical_json(DEFAULT_BALANCED)
@@ -235,7 +253,11 @@ def test_same_spec_same_sha256() -> None:
         version="1",
         filters=DEFAULT_BALANCED.filters,
         terms=(
-            ScoreTerm("roe", Decimal("0.30"), FilterRule("roe", "gte", Decimal("0.1"))),
+            ScoreTerm(
+                "return_on_equity",
+                Decimal("0.30"),
+                FilterRule("return_on_equity", "gte", Decimal("0.1")),
+            ),
             *DEFAULT_BALANCED.terms[1:],
         ),
     )
@@ -259,13 +281,13 @@ def test_spec_hash_persisted_on_run(db_conn: sqlite3.Connection) -> None:
 def test_missing_fail_policy(db_conn: sqlite3.Connection) -> None:
     run_id = _add_compute_run(db_conn)
     corp_id = _add_corporation(db_conn, "gapped")
-    _seed_corp(db_conn, run_id, corp_id, {"roe": (None, "not_applicable")})
+    _seed_corp(db_conn, run_id, corp_id, {"return_on_equity": (None, "not_applicable")})
     db_conn.commit()
 
     spec_fail = ScorecardSpec(
         name="t",
         version="1",
-        filters=(FilterRule("roe", "gte", Decimal("0.1"), missing="fail"),),
+        filters=(FilterRule("return_on_equity", "gte", Decimal("0.1"), missing="fail"),),
         terms=(),
     )
     results = _results(db_conn, run_screen(db_conn, spec_fail))
@@ -278,7 +300,7 @@ def test_missing_fail_policy(db_conn: sqlite3.Connection) -> None:
     spec_pass = ScorecardSpec(
         name="t",
         version="1",
-        filters=(FilterRule("roe", "gte", Decimal("0.1"), missing="pass"),),
+        filters=(FilterRule("return_on_equity", "gte", Decimal("0.1"), missing="pass"),),
         terms=(),
     )
     results = _results(db_conn, run_screen(db_conn, spec_pass))
@@ -289,7 +311,7 @@ def test_missing_fail_policy(db_conn: sqlite3.Connection) -> None:
         name="t",
         version="1",
         filters=(
-            FilterRule("roe", "gte", Decimal("0.1"), missing="neutral"),
+            FilterRule("return_on_equity", "gte", Decimal("0.1"), missing="neutral"),
             FilterRule("current_ratio", "gt", Decimal("1")),
         ),
         terms=(),
@@ -298,7 +320,7 @@ def test_missing_fail_policy(db_conn: sqlite3.Connection) -> None:
     results = _results(db_conn, run_screen(db_conn, spec_neutral))
     assert results[corp_id][0] == 0
     outcomes = {d["indicator"]: d["outcome"] for d in results[corp_id][3]["filters"]}
-    assert outcomes == {"roe": "neutral", "current_ratio": "missing_fail"}
+    assert outcomes == {"return_on_equity": "neutral", "current_ratio": "missing_fail"}
 
 
 def test_missing_term_scores_missing_score_and_is_recorded(db_conn: sqlite3.Connection) -> None:
@@ -311,9 +333,9 @@ def test_missing_term_scores_missing_score_and_is_recorded(db_conn: sqlite3.Conn
         filters=(),
         terms=(
             ScoreTerm(
-                "roe",
+                "return_on_equity",
                 Decimal("0.25"),
-                FilterRule("roe", "gte", Decimal("0.1")),
+                FilterRule("return_on_equity", "gte", Decimal("0.1")),
                 missing_score=Decimal("0.05"),
             ),
         ),
@@ -334,20 +356,20 @@ def test_details_json_contains_per_term_reasons(db_conn: sqlite3.Connection) -> 
     details = _results(db_conn, screen_run_id)[corps["winner"]][3]
 
     assert [t["indicator"] for t in details["terms"]] == [
-        "roe",
-        "f_score",
-        "debt_ratio",
-        "per",
-        "fcf",
+        "return_on_equity",
+        "piotroski_f_score",
+        "debt_to_equity_ratio",
+        "price_to_earnings_ratio",
+        "free_cash_flow",
     ]
     for term in details["terms"]:
         assert term["outcome"] == "pass"
         assert term["status"] == "ok"
         assert Decimal(term["score"]) == Decimal(term["weight"])
     assert [f["indicator"] for f in details["filters"]] == [
-        "debt_ratio",
+        "debt_to_equity_ratio",
         "current_ratio",
-        "operating_margin",
+        "operating_profit_margin",
     ]
     assert details["total_score"] == "1.00"
 
@@ -358,7 +380,7 @@ def test_latest_complete_run_used_not_superseded(db_conn: sqlite3.Connection) ->
     # Newer run flips the winner's debt_ratio so it now fails the filter.
     new_run = _add_compute_run(db_conn)
     flipped = dict(WINNER)
-    flipped["debt_ratio"] = ("3.0", "ok")
+    flipped["debt_to_equity_ratio"] = ("3.0", "ok")
     _seed_corp(db_conn, new_run, corps["winner"], flipped)
     # A failed run newer still must never be picked.
     _add_compute_run(db_conn, status="failed")
@@ -406,10 +428,15 @@ def test_no_complete_run_raises(db_conn: sqlite3.Connection) -> None:
 
 def test_rule_validation() -> None:
     with pytest.raises(ValueError, match="operand_upper"):
-        FilterRule("per", "between", Decimal("0"))
+        FilterRule("price_to_earnings_ratio", "between", Decimal("0"))
     with pytest.raises(ValueError, match="operand < operand_upper"):
-        FilterRule("per", "between", Decimal("15"), Decimal("0"))
+        FilterRule("price_to_earnings_ratio", "between", Decimal("15"), Decimal("0"))
     with pytest.raises(ValueError, match="no operand_upper"):
-        FilterRule("roe", "gte", Decimal("0.1"), Decimal("0.2"))
+        FilterRule("return_on_equity", "gte", Decimal("0.1"), Decimal("0.2"))
     with pytest.raises(ValueError, match="binary"):
-        ScoreTerm("roe", Decimal("1"), FilterRule("roe", "gte", Decimal("0")), transform="linear")  # type: ignore[arg-type]
+        ScoreTerm(
+            "return_on_equity",
+            Decimal("1"),
+            FilterRule("return_on_equity", "gte", Decimal("0")),
+            transform="linear",  # type: ignore[arg-type]
+        )

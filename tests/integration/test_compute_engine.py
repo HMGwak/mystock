@@ -113,9 +113,9 @@ def _add_values(
 
 def _bs(values: dict[str, str]) -> list[tuple[str, str, str]]:
     ids = {
-        "assets": ("ifrs-full_Assets", "자산총계"),
-        "liabilities": ("ifrs-full_Liabilities", "부채총계"),
-        "equity": ("ifrs-full_Equity", "자본총계"),
+        "total_assets": ("ifrs-full_Assets", "자산총계"),
+        "total_liabilities": ("ifrs-full_Liabilities", "부채총계"),
+        "total_equity": ("ifrs-full_Equity", "자본총계"),
         "current_assets": ("ifrs-full_CurrentAssets", "유동자산"),
         "current_liabilities": ("ifrs-full_CurrentLiabilities", "유동부채"),
     }
@@ -125,10 +125,10 @@ def _bs(values: dict[str, str]) -> list[tuple[str, str, str]]:
 def _is(values: dict[str, str]) -> list[tuple[str, str, str]]:
     ids = {
         "revenue": ("ifrs-full_Revenue", "매출액"),
-        "operating_income": ("dart_OperatingIncomeLoss", "영업이익"),
+        "operating_profit": ("dart_OperatingIncomeLoss", "영업이익"),
         "net_income": ("ifrs-full_ProfitLoss", "당기순이익"),
         "gross_profit": ("ifrs-full_GrossProfit", "매출총이익"),
-        "interest_expense": ("ifrs-full_FinanceCosts", "이자비용"),
+        "finance_costs": ("ifrs-full_FinanceCosts", "이자비용"),
     }
     return [(ids[k][0], ids[k][1], v) for k, v in values.items()]
 
@@ -180,9 +180,9 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
         _add_period(conn, f2024, "BS", "instant", "current", None, "2024-12-31"),
         _bs(
             {
-                "assets": "2000",
-                "liabilities": "1000",
-                "equity": "1000",
+                "total_assets": "2000",
+                "total_liabilities": "1000",
+                "total_equity": "1000",
                 "current_assets": "800",
                 "current_liabilities": "400",
             }
@@ -193,9 +193,9 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
         _add_period(conn, f2024, "BS", "instant", "comparative", None, "2023-12-31"),
         _bs(
             {
-                "assets": "1800",
-                "liabilities": "900",
-                "equity": "900",
+                "total_assets": "1800",
+                "total_liabilities": "900",
+                "total_equity": "900",
                 "current_assets": "720",
                 "current_liabilities": "360",
             }
@@ -207,10 +207,10 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
         _is(
             {
                 "revenue": "1000",
-                "operating_income": "200",
+                "operating_profit": "200",
                 "net_income": "150",
                 "gross_profit": "400",
-                "interest_expense": "50",
+                "finance_costs": "50",
             }
         ),
     )
@@ -227,9 +227,9 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
         _add_period(conn, f2025, "BS", "instant", "current", None, "2025-12-31"),
         _bs(
             {
-                "assets": "2400",
-                "liabilities": "1200",
-                "equity": "1200",
+                "total_assets": "2400",
+                "total_liabilities": "1200",
+                "total_equity": "1200",
                 "current_assets": "1000",
                 "current_liabilities": "500",
             }
@@ -241,10 +241,10 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
         _is(
             {
                 "revenue": "1200",
-                "operating_income": "240",
+                "operating_profit": "240",
                 "net_income": "180",
                 "gross_profit": "480",
-                "interest_expense": "40",
+                "finance_costs": "40",
             }
         ),
     )
@@ -286,9 +286,9 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
             _add_period(conn, f_amend, "BS", "instant", "current", None, "2025-12-31"),
             _bs(
                 {
-                    "assets": "2400",
-                    "liabilities": "1200",
-                    "equity": "1200",
+                    "total_assets": "2400",
+                    "total_liabilities": "1200",
+                    "total_equity": "1200",
                     "current_assets": "1000",
                     "current_liabilities": "500",
                 }
@@ -302,10 +302,10 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
             _is(
                 {
                     "revenue": "1200",
-                    "operating_income": "240",
+                    "operating_profit": "240",
                     "net_income": "999",
                     "gross_profit": "480",
-                    "interest_expense": "40",
+                    "finance_costs": "40",
                 }
             ),
         )
@@ -369,28 +369,30 @@ def test_run_publishes_expected_indicators(db_conn: sqlite3.Connection) -> None:
     }
     assert len(corp1_security) == VALUATION_COUNT
 
-    assert corp1_fundamentals["roe"][0] == str(ROE_2025)
-    assert corp1_fundamentals["roe"][1] == "ok"
+    assert corp1_fundamentals["return_on_equity"][0] == str(ROE_2025)
+    assert corp1_fundamentals["return_on_equity"][1] == "ok"
     assert corp1_fundamentals["current_ratio"][0] == str(CURRENT_RATIO_2025)
-    assert corp1_fundamentals["revenue_yoy"][0] == str(REVENUE_YOY)
-    assert corp1_security["per"][0] == str(PER)
+    assert corp1_fundamentals["revenue_year_over_year_growth"][0] == str(REVENUE_YOY)
+    assert corp1_security["price_to_earnings_ratio"][0] == str(PER)
     # cagr needs a 2022 flow the fixture lacks -> explicit missing, never a guess.
-    assert corp1_fundamentals["revenue_cagr_3y"][1] == "missing"
-    assert corp1_fundamentals["revenue_cagr_3y"][2] == "missing_prior_period"
+    assert corp1_fundamentals["revenue_compound_annual_growth_rate_3year"][1] == "missing"
+    assert corp1_fundamentals["revenue_compound_annual_growth_rate_3year"][2] == (
+        "missing_prior_period"
+    )
     # f_score is ok over two full years and lands in [0, 8].
-    assert corp1_fundamentals["f_score"][1] == "ok"
-    assert Decimal(0) <= Decimal(corp1_fundamentals["f_score"][0]) <= Decimal(8)
+    assert corp1_fundamentals["piotroski_f_score"][1] == "ok"
+    assert Decimal(0) <= Decimal(corp1_fundamentals["piotroski_f_score"][0]) <= Decimal(8)
     # provenance: ok values reference selected L1 account_value ids.
-    roe_refs = json.loads(corp1_fundamentals["roe"][3])
+    roe_refs = json.loads(corp1_fundamentals["return_on_equity"][3])
     assert roe_refs["account_value_ids"], "roe must carry L1 provenance"
-    per_refs = json.loads(corp1_security["per"][3])
+    per_refs = json.loads(corp1_security["price_to_earnings_ratio"][3])
     assert per_refs["market_observation_ids"], "per must reference the marcap row"
 
     # corp2 (no profile/security): fundamentals only, industry None -> non-financial,
     # no security-kind rows, run still complete.
     corp2_rows = {k[2]: v for k, v in values.items() if k[0] == "corporation" and k[1] == corp2}
     assert len(corp2_rows) == FUNDAMENTAL_COUNT
-    assert corp2_rows["operating_margin"][1] == "missing"  # no operating_income fact
+    assert corp2_rows["operating_profit_margin"][1] == "missing"  # no operating_income fact
     assert not any(k[0] == "security" and k[1] != security for k in values)
 
 
@@ -413,8 +415,8 @@ def test_millisecond_ingestion_time_is_visible_before_microsecond_cutoff(
     run_id = recompute_indicators(db_conn, snapshot, now=lambda: NOW)
 
     values = _values(db_conn, run_id)
-    assert values[("corporation", ids["corp1"], "roe")][1] == "ok"
-    assert values[("security", ids["security"], "per")][1] == "ok"
+    assert values[("corporation", ids["corp1"], "return_on_equity")][1] == "ok"
+    assert values[("security", ids["security"], "price_to_earnings_ratio")][1] == "ok"
 
 
 def test_rerun_publishes_new_run_with_same_fingerprint(db_conn: sqlite3.Connection) -> None:
@@ -469,8 +471,8 @@ def test_amendment_after_as_of_is_invisible(db_conn: sqlite3.Connection) -> None
         code: v for (kind, sid, code), v in values.items() if kind == "corporation" and sid == 1
     }
     # Original FY2025 filing still governs: roe uses net_income 180, not 999.
-    assert corp1_values["roe"][0] == str(ROE_2025)
-    assert corp1_values["net_margin"][0] == str(Decimal(180) / Decimal(1200))
+    assert corp1_values["return_on_equity"][0] == str(ROE_2025)
+    assert corp1_values["net_profit_margin"][0] == str(Decimal(180) / Decimal(1200))
     # Fingerprint matches the un-amended selection (amendment never enters it).
     fingerprint = db_conn.execute(
         "SELECT input_fingerprint FROM compute_run WHERE id = ?", (run_id,)
@@ -500,5 +502,5 @@ def test_amendment_before_as_of_replaces_original(db_conn: sqlite3.Connection) -
         code: v for (kind, sid, code), v in values.items() if kind == "corporation" and sid == 1
     }
     # Restated net_income 999 flows through: net_margin = 999/1200.
-    assert corp1_values["net_margin"][0] == str(Decimal(999) / Decimal(1200))
-    assert corp1_values["roe"][0] != str(ROE_2025)
+    assert corp1_values["net_profit_margin"][0] == str(Decimal(999) / Decimal(1200))
+    assert corp1_values["return_on_equity"][0] != str(ROE_2025)
