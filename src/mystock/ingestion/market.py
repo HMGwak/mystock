@@ -34,6 +34,7 @@ import FinanceDataReader as fdr
 import pandas as pd
 
 from mystock.domain.identifiers import RawFileId
+from mystock.storage.database import stored_path_text
 
 KST = ZoneInfo("Asia/Seoul")
 SNAPSHOT_MARKET = "KRX-MARCAP"
@@ -226,7 +227,12 @@ def ohlcv_file_path(ohlcv_dir: Path, code: str, start: date) -> Path:
 
 
 def persist_fetch(
-    conn: sqlite3.Connection, fetch: MarketFetch, *, file_path: Path, kind: str
+    conn: sqlite3.Connection,
+    fetch: MarketFetch,
+    *,
+    file_path: Path,
+    kind: str,
+    data_root: Path | None = None,
 ) -> RawFileId:
     """Write the gzip raw file and register ingestion_run + raw_file rows.
 
@@ -259,7 +265,7 @@ def persist_fetch(
                     fetch.request_json,
                     fetch.requested_at,
                     fetch.received_at,
-                    str(file_path),
+                    stored_path_text(file_path, data_root),
                     digest,
                 ),
             )

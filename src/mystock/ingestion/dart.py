@@ -77,6 +77,7 @@ import httpx
 
 from mystock.config import Settings
 from mystock.domain.identifiers import RawFileId
+from mystock.storage.database import resolve_stored_path, stored_path_text
 
 BASE_URL = "https://opendart.fss.or.kr/api/"
 CORPCODE_ENDPOINT = "corpCode.xml"
@@ -442,8 +443,9 @@ class RawFileStore:
     never a partial file and a crash leaves at worst an unreferenced file.
     """
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: sqlite3.Connection, data_root: Path | None = None) -> None:
         self._conn = conn
+        self._data_root = data_root
 
     def find(
         self,
@@ -526,7 +528,7 @@ class RawFileStore:
                     payload.vendor_status,
                     payload.vendor_message,
                     codec,
-                    str(final_path),
+                    stored_path_text(final_path, self._data_root),
                     digest,
                 ),
             )
@@ -541,7 +543,7 @@ class RawFileStore:
 
     def load_bytes(self, stored: StoredRawFile) -> bytes:
         """Read back the original (pre-gzip) bytes; verify the recorded sha256."""
-        on_disk = stored.file_path.read_bytes()
+        on_disk = resolve_stored_path(stored.file_path, self._data_root).read_bytes()
         body = gzip.decompress(on_disk) if stored.storage_codec == "gzip" else on_disk
         actual = hashlib.sha256(body).hexdigest()
         if actual != stored.payload_sha256:

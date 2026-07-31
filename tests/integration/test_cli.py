@@ -49,7 +49,7 @@ def fake_dart_client(monkeypatch):
     monkeypatch.setattr(
         cli.DartClient, "from_settings", classmethod(lambda cls, settings: _FakeDartClient())
     )
-    monkeypatch.setattr(cli, "RawFileStore", lambda conn: SimpleNamespace())
+    monkeypatch.setattr(cli, "RawFileStore", lambda conn, data_root=None: SimpleNamespace())
 
 
 # ---------------------------------------------------------------- help/usage

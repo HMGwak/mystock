@@ -176,7 +176,7 @@ def _export_csv(path: Path, rows: Sequence[ScreenResultRow]) -> None:
 def _cmd_ingest_corplist(_args: argparse.Namespace) -> int:
     rt = _open_runtime()
     with DartClient.from_settings(rt.settings) as client:
-        store = RawFileStore(rt.conn)
+        store = RawFileStore(rt.conn, rt.settings.data_root)
         try:
             corplist = ingest_corplist(rt.conn, client, store, rt.settings)
             profiles = ingest_company_profiles(rt.conn, client, store, rt.settings)
@@ -210,7 +210,7 @@ def _cmd_ingest_dart(args: argparse.Namespace) -> int:
     rt = _open_runtime()
     start_year, end_year = args.years if args.years else (BOOTSTRAP_START_YEAR, None)
     with DartClient.from_settings(rt.settings) as client:
-        store = RawFileStore(rt.conn)
+        store = RawFileStore(rt.conn, rt.settings.data_root)
         if args.corp:
             return _ingest_dart_single_corp(rt, client, store, args.corp, start_year, end_year)
         try:
@@ -358,7 +358,7 @@ def _cmd_update(_args: argparse.Namespace) -> int:
     new_ingested = new_failed = 0
     discovered = 0
     with DartClient.from_settings(rt.settings) as client:
-        store = RawFileStore(rt.conn)
+        store = RawFileStore(rt.conn, rt.settings.data_root)
         try:
             corplist = ingest_corplist(rt.conn, client, store, rt.settings, force=True)
             print(
