@@ -7,9 +7,9 @@ import hashlib
 import sqlite3
 from pathlib import Path
 
-from mystock.ingestion.dart import FetchedPayload, RawFileStore, request_fingerprint
-from mystock.storage.database import resolve_stored_path, stored_path_text
-from mystock.storage.schema import apply_schema
+from mystock.db.ingestion.dart import FetchedPayload, RawFileStore, request_fingerprint
+from mystock.db.storage.database import resolve_stored_path, stored_path_text
+from mystock.db.storage.schema import apply_schema
 
 
 def test_stored_path_text_relative_under_data_root(tmp_path: Path) -> None:

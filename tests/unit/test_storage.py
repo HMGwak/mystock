@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from mystock.storage import database, schema
-from mystock.storage.database import backup, connect
-from mystock.storage.schema import SchemaError, apply_schema
+from mystock.db.storage import database, schema
+from mystock.db.storage.database import backup, connect
+from mystock.db.storage.schema import SchemaError, apply_schema
 
 EXPECTED_TABLES = {
     "meta_schema_migration",

@@ -8,10 +8,9 @@ is deterministic under the default decimal context (precision 28).
 from datetime import date, datetime
 from decimal import Decimal
 
-from mystock.domain import CorporationId, FinancialFact, ValueSemantics
-from mystock.indicators.accounts import AccountResolver, CanonicalMetric
-from mystock.indicators.catalog import CATALOG_A, CATALOG_A_CODES
-from mystock.indicators.models import (
+from mystock.compute.accounts import AccountResolver, CanonicalMetric
+from mystock.compute.catalog import CATALOG_A, CATALOG_A_CODES
+from mystock.compute.models import (
     IndicatorContext,
     MetricObservation,
     SnapshotSpec,
@@ -19,7 +18,7 @@ from mystock.indicators.models import (
     compute_company_indicators,
     metric_observations,
 )
-from mystock.indicators.terms import (
+from mystock.compute.terms import (
     BASIS_ANNUAL,
     FORMULA_SET_VERSION,
     REASON_CONFLICTING_VALUES,
@@ -31,6 +30,7 @@ from mystock.indicators.terms import (
     UNIT_RATIO,
     RatioDefinition,
 )
+from mystock.domain import CorporationId, FinancialFact, ValueSemantics
 
 DEFS: dict[str, RatioDefinition] = {d.code: d for d in CATALOG_A}
 

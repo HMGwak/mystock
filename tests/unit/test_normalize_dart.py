@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from mystock.ingestion.dart.normalize import (
+from mystock.db.ingestion.dart.normalize import (
     FinancialNormalizeError,
     normalize_fnltt_singl_acnt_all,
 )

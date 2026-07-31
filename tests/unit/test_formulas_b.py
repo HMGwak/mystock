@@ -12,20 +12,13 @@ from decimal import Decimal
 
 import pytest
 
-from mystock.domain import (
-    CorporationId,
-    FinancialFact,
-    MarketPoint,
-    SecurityId,
-    ValueSemantics,
-)
-from mystock.indicators.accounts import AccountResolver, CanonicalMetric
-from mystock.indicators.catalog import (
+from mystock.compute.accounts import AccountResolver, CanonicalMetric
+from mystock.compute.catalog import (
     CATALOG_B,
     CATALOG_B_CODES,
     F_SCORE_ITEM_CODES,
 )
-from mystock.indicators.models import (
+from mystock.compute.models import (
     IndicatorContext,
     IndicatorDefinition,
     MetricObservation,
@@ -34,7 +27,7 @@ from mystock.indicators.models import (
     compute_company_indicators,
     metric_observations,
 )
-from mystock.indicators.terms import (
+from mystock.compute.terms import (
     BASIS_ANNUAL,
     FORMULA_SET_VERSION,
     REASON_CONFLICTING_VALUES,
@@ -48,6 +41,13 @@ from mystock.indicators.terms import (
     REASON_NOT_APPLICABLE_SECTOR,
     REASON_ZERO_DENOMINATOR,
     UNIT_RATIO,
+)
+from mystock.domain import (
+    CorporationId,
+    FinancialFact,
+    MarketPoint,
+    SecurityId,
+    ValueSemantics,
 )
 
 DEFS: dict[str, IndicatorDefinition] = {d.code: d for d in CATALOG_B}
@@ -436,7 +436,7 @@ def test_fcf_positive_capex_sign_variant_same_result_and_logged(
         flow("purchase_of_property_plant_and_equipment", "80", END_2024, start=START_2024),
     )
     with caplog.at_level(
-        logging.INFO, logger="mystock.indicators.l2a.statements.cash_flow.free_cash_flow"
+        logging.INFO, logger="mystock.compute.l2a.formula.statements.cash_flow.free_cash_flow"
     ):
         result = DEFS["free_cash_flow"].compute(context)
     assert result.status == "ok"

@@ -44,15 +44,15 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
+from mystock.compute.models import SnapshotSpec
+from mystock.compute.service import recompute_indicators
 from mystock.config import Settings
-from mystock.indicators.models import SnapshotSpec
-from mystock.indicators.service import recompute_indicators
-from mystock.ingestion.dart import DartClient, RawFileStore, ingest_dart_report
+from mystock.db.ingestion.dart import DartClient, RawFileStore, ingest_dart_report
+from mystock.db.storage.database import connect
+from mystock.db.storage.schema import apply_schema
 from mystock.screening.scorecards import DEFAULT_BALANCED
 from mystock.screening.service import run_screen
 from mystock.screening.universe import classify_preferred
-from mystock.storage.database import connect
-from mystock.storage.schema import apply_schema
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "raw"
 SAMSUNG_FIXTURE = FIXTURES / "dart_fnltt_e2e_samsung_like_11011.json"
@@ -290,8 +290,8 @@ def _load_raw_bytes(conn: sqlite3.Connection, raw_file_id: int) -> tuple[bytes, 
 @requires_real
 def test_smoke_real_dart_and_krx(tmp_path: Path) -> None:
     """Real DART: 3 corps x 1 year + real KRX day; refresh raw fixtures."""
-    from mystock.ingestion.dart import ingest_company_profiles, ingest_corplist
-    from mystock.ingestion.krx import (
+    from mystock.db.ingestion.dart import ingest_company_profiles, ingest_corplist
+    from mystock.db.ingestion.krx import (
         KrxOpenApiClient,
         krx_file_path,
         normalize_krx_bydd,

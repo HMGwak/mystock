@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from mystock.db.storage.database import connect
+from mystock.db.storage.schema import apply_schema
 from mystock.screening.models import (
     FilterRule,
     ScorecardSpec,
@@ -32,8 +34,6 @@ from mystock.screening.models import (
 )
 from mystock.screening.scorecards import DEFAULT_BALANCED
 from mystock.screening.service import ScreeningError, run_screen
-from mystock.storage.database import connect
-from mystock.storage.schema import apply_schema
 
 TS = "2026-07-30T00:00:00+00:00"
 

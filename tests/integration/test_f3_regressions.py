@@ -20,12 +20,12 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
+from mystock.compute.models import SnapshotSpec
+from mystock.compute.service import recompute_indicators
 from mystock.config import Settings
-from mystock.indicators.models import SnapshotSpec
-from mystock.indicators.service import recompute_indicators
-from mystock.ingestion.dart import DartClient, RawFileStore, ingest_dart_report
-from mystock.storage.database import connect
-from mystock.storage.schema import apply_schema
+from mystock.db.ingestion.dart import DartClient, RawFileStore, ingest_dart_report
+from mystock.db.storage.database import connect
+from mystock.db.storage.schema import apply_schema
 
 API_KEY = "integration-test-key-not-real"
 CORP_CODE = "00126380"

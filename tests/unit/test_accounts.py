@@ -5,12 +5,12 @@ from decimal import Decimal
 
 import pytest
 
-from mystock.domain import CorporationId, FinancialFact
-from mystock.indicators.accounts import (
+from mystock.compute.accounts import (
     ACCOUNT_MAP_VERSION,
     CANONICAL_METRICS,
     AccountResolver,
 )
+from mystock.domain import CorporationId, FinancialFact
 from mystock.reference.sectors import classify_sector
 
 

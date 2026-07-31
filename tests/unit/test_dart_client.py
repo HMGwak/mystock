@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 from mystock.config import Settings
-from mystock.ingestion.dart import (
+from mystock.db.ingestion.dart import (
     CompanyIngestResult,
     CompanyParseError,
     CorplistParseError,
@@ -38,8 +38,8 @@ from mystock.ingestion.dart import (
     parse_company_profile,
     request_fingerprint,
 )
-from mystock.storage.database import connect
-from mystock.storage.schema import apply_schema
+from mystock.db.storage.database import connect
+from mystock.db.storage.schema import apply_schema
 
 API_KEY = "unit-test-dart-key-0123456789abcdef"  # fake; must never be persisted
 FIXED_DAY = date(2026, 7, 30)

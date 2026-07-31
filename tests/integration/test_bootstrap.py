@@ -21,9 +21,9 @@ import pytest
 from pydantic import SecretStr
 
 from mystock.config import Settings
-from mystock.ingestion.dart import BootstrapResult, DartClient, RawFileStore, bootstrap_dart
-from mystock.storage.database import connect
-from mystock.storage.schema import apply_schema
+from mystock.db.ingestion.dart import BootstrapResult, DartClient, RawFileStore, bootstrap_dart
+from mystock.db.storage.database import connect
+from mystock.db.storage.schema import apply_schema
 
 API_KEY = "bootstrap-test-key-not-real"
 FIXED_DAY = date(2026, 7, 30)

@@ -5,14 +5,14 @@ Covers: JSON completeness, unregistered-code rejection, scorecard consistency.
 
 import pytest
 
-from mystock.indicators.accounts import AccountResolver
-from mystock.screening.scorecards import SCORECARDS
-from mystock.storage.naming_registry import (
+from mystock.compute.accounts import AccountResolver
+from mystock.reference.canonical_metrics import (
     CANONICAL_REGISTRY,
     DEFAULT_JSON_PATH,
     REGISTRY_VERSION,
     load_registry,
 )
+from mystock.screening.scorecards import SCORECARDS
 
 
 def test_json_ssot_exists_and_loads() -> None:

@@ -1,7 +1,7 @@
 """Per-indicator module contract tests (l2a statements/price layout).
 
 Every L1b-derived (L2a) indicator lives under
-indicators/l2a/{statements,price}/... exposing DEFINITION (code, layer="l2a")
+compute/l2a/formula/{statements,price}/... exposing DEFINITION (code, layer="l2a")
 and pure compute(context). L2b is empty in v1.
 """
 
@@ -12,21 +12,21 @@ from pathlib import Path
 
 import pytest
 
-from mystock.indicators import catalog
-from mystock.indicators.catalog import ALL_DEFINITIONS, MODULE_DEFINITIONS
-from mystock.indicators.models import (
+from mystock.compute import catalog
+from mystock.compute.catalog import ALL_DEFINITIONS, MODULE_DEFINITIONS
+from mystock.compute.models import (
     IndicatorContext,
     IndicatorResult,
     MetricObservation,
     SnapshotSpec,
     Subject,
 )
-from mystock.indicators.terms import FORMULA_SET_VERSION, Term, ValuationDefinition
+from mystock.compute.terms import FORMULA_SET_VERSION, Term, ValuationDefinition
 
-L2A_ROOT = Path(__file__).parents[2] / "src" / "mystock" / "indicators" / "l2a"
-L2B_DIR = Path(__file__).parents[2] / "src" / "mystock" / "indicators" / "l2b"
+L2A_ROOT = Path(__file__).parents[2] / "src" / "mystock" / "compute" / "l2a" / "formula"
+L2B_DIR = Path(__file__).parents[2] / "src" / "mystock" / "compute" / "l2b"
 
-# leaf module stem -> import path under mystock.indicators.l2a
+# leaf module stem -> import path under mystock.compute.l2a
 MODULE_PATHS: dict[str, str] = {
     "return_on_equity": "statements.profitability.return_on_equity",
     "return_on_assets": "statements.profitability.return_on_assets",
@@ -110,7 +110,7 @@ def test_exact_module_set_and_tree() -> None:
 
 def _import_module(stem: str):
     rel = MODULE_PATHS[stem]
-    return __import__(f"mystock.indicators.l2a.{rel}", fromlist=["DEFINITION"])
+    return __import__(f"mystock.compute.l2a.formula.{rel}", fromlist=["DEFINITION"])
 
 
 @pytest.mark.parametrize("stem", sorted(MODULE_PATHS))
@@ -212,7 +212,7 @@ def test_module_compute_is_pure_and_matches_definition() -> None:
             ),
         ),
     )
-    from mystock.indicators.l2a.statements.profitability import return_on_equity
+    from mystock.compute.l2a.formula.statements.profitability import return_on_equity
 
     first = return_on_equity.compute(context)
     second = return_on_equity.compute(context)

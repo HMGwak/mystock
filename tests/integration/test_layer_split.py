@@ -16,18 +16,18 @@ from pathlib import Path
 
 import pytest
 
-from mystock.indicators.service import (
+from mystock.compute.service import (
     ALL_DEFINITIONS,
     L2A_CODES,
     L2B_CODES,
     VALUATION_CODES,
     recompute_indicators,
 )
-from mystock.indicators.terms import ValuationDefinition
+from mystock.compute.terms import ValuationDefinition
+from mystock.db.storage.database import connect
+from mystock.db.storage.schema import apply_schema
 from mystock.screening.scorecards import SCORECARDS
 from mystock.screening.service import run_screen
-from mystock.storage.database import connect
-from mystock.storage.schema import apply_schema
 from tests.integration.test_compute_engine import (
     FUNDAMENTAL_COUNT,
     VALUATION_COUNT,

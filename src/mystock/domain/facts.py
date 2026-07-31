@@ -1,7 +1,7 @@
 """Canonical domain records shared across layers (design-advisory section 6).
 
 Frozen dataclasses (not pydantic models): these are internal records created by
-ingestion normalization and consumed by indicators/screening. Amounts are
+ingestion normalization and consumed by compute/screening. Amounts are
 Decimal, never float; missing values stay None and are never coerced to zero.
 """
 

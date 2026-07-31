@@ -22,13 +22,13 @@ from pathlib import Path
 
 import pytest
 
-from mystock.indicators.accounts import ACCOUNT_MAP_VERSION
-from mystock.indicators.catalog import CATALOG_A, CATALOG_B, FORMULA_SET_VERSION
-from mystock.indicators.models import SnapshotSpec
-from mystock.indicators.service import recompute_indicators
-from mystock.indicators.terms import ValuationDefinition
-from mystock.storage.database import connect
-from mystock.storage.schema import apply_schema
+from mystock.compute.accounts import ACCOUNT_MAP_VERSION
+from mystock.compute.catalog import CATALOG_A, CATALOG_B, FORMULA_SET_VERSION
+from mystock.compute.models import SnapshotSpec
+from mystock.compute.service import recompute_indicators
+from mystock.compute.terms import ValuationDefinition
+from mystock.db.storage.database import connect
+from mystock.db.storage.schema import apply_schema
 
 AS_OF = datetime(2026, 7, 1, tzinfo=UTC)
 NOW = datetime(2026, 7, 30, 12, 0, tzinfo=UTC)
@@ -444,7 +444,7 @@ def test_exception_mid_compute_fails_run_with_zero_values(
     def boom(context, definitions):  # noqa: ANN001, ANN202 - test double
         raise RuntimeError("injected mid-compute failure")
 
-    monkeypatch.setattr("mystock.indicators.service.compute_company_indicators", boom)
+    monkeypatch.setattr("mystock.compute.service.compute_company_indicators", boom)
 
     run_id = recompute_indicators(db_conn, _snapshot(), now=lambda: NOW)
 

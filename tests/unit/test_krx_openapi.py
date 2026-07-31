@@ -13,7 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mystock.ingestion.krx import (
+from mystock.db.ingestion.krx import (
     NORMALIZER_VERSION,
     KrxApiError,
     KrxAuthError,
@@ -24,8 +24,8 @@ from mystock.ingestion.krx import (
     persist_krx_fetch,
     request_fingerprint,
 )
-from mystock.storage.database import connect
-from mystock.storage.schema import apply_schema
+from mystock.db.storage.database import connect
+from mystock.db.storage.schema import apply_schema
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "raw"
 DAY = date(2026, 7, 29)
