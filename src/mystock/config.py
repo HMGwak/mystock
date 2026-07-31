@@ -27,6 +27,7 @@ _L1_DIRS: tuple[tuple[str, Path], ...] = (
     ("l1_dart_company_dir", Path("dart/company")),
     ("l1_market_snapshots_dir", Path("market/snapshots")),
     ("l1_market_ohlcv_dir", Path("market/ohlcv")),
+    ("l1_market_krx_openapi_dir", Path("market/krx_openapi")),
 )
 
 
@@ -41,6 +42,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=PROJECT_ROOT / ".env", extra="ignore")
 
     dart_api_key: SecretStr
+    krx_api_key: SecretStr | None = None  # KRX OpenAPI (optional; official key, env KRX_API_KEY)
     daily_api_budget: int = 19_500  # DART hard limit is 20k/day; keep headroom
 
     data_root: Path = DEFAULT_DATA_ROOT
@@ -52,6 +54,7 @@ class Settings(BaseSettings):
     l1_dart_company_dir: Path
     l1_market_snapshots_dir: Path
     l1_market_ohlcv_dir: Path
+    l1_market_krx_openapi_dir: Path
 
     @model_validator(mode="before")
     @classmethod

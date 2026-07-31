@@ -38,7 +38,7 @@ uv run python -m mystock <command>
 | --- | --- |
 | `mystock ingest corplist` | corpCode.xml + 상장사 프로필(company.json) 수집. 법인/종목 마스터와 프로필(상장시장, 업종코드, 결산월) 적재. 최초 1회 약 2,600 API 콜 소비 |
 | `mystock ingest dart [--years Y0-Y1] [--corp CODE]` | 재무제표(fnlttSinglAcntAll) 수집. 기본은 전 상장사 × 2015~올해 × 보고서 4종 부트스트랩(재개 가능). `--years 2020-2024`로 연도 범위, `--corp 00126380`처럼 단일 법인만 수집 가능 |
-| `mystock ingest market [--date D] [--ohlcv-from Y]` | KRX-MARCAP 시세 스냅샷 수집. `--date 2026-07-31`(기본 오늘), `--ohlcv-from 2020`은 해당 연도 1월부터 전 종목 OHLCV 백필 |
+| `mystock ingest market [--date D] [--ohlcv-from Y] [--krx-from Y] [--krx-to D]` | KRX-MARCAP 시세 스냅샷 수집. `--date 2026-07-31`(기본 오늘), `--ohlcv-from 2020`은 해당 연도 1월부터 전 종목 OHLCV 백필, `--krx-from 2016`은 KRX OpenAPI 일별 백필(시장당 1콜/일) |
 | `mystock update` | 증분 수집: corplist 갱신 + 최근 7일 공시 discovery + 신규/정정분 수집 + 오늘 시세. 일일 갱신용 |
 | `mystock compute [--as-of TS]` | 지표 전체 재계산(compute_run 발행). `--as-of 2025-12-31` 지정 시 그 시각 이후 접수된 공시는 제외(포인트-인-타임) |
 | `mystock screen [--spec S] [--top N] [--export PATH.csv]` | 최신 compute_run에 스코어카드 적용. 기본 `--spec default_balanced --top 20`. `--export result.csv`로 CSV 저장 |
@@ -79,7 +79,7 @@ uv run mystock update && uv run mystock compute && uv run mystock screen
 data/
 ├── l1_raw/            원본 보존 (불변 — UPDATE/DELETE가 DB 트리거로 차단됨)
 │   ├── dart/          corplist(원본 zip), company, financials, filings 응답
-│   └── market/        snapshots(KRX-MARCAP csv.gz), ohlcv(종목별 월 csv.gz)
+│   └── market/        snapshots(KRX-MARCAP csv.gz), ohlcv(종목별 월 csv.gz), krx_openapi(KRX OpenAPI 일별 json.gz)
 ├── db/mystock.db      SQLite: 정규화된 재무 팩트 + 계산된 지표 + run 이력
 ├── db/mapping.db      SQLite: 정규 명칭 레지스트리(canonical_metric) — 계정/지표 코드의 유일한 명칭 소스. 없으면 코드 내 고정 폴백에서 자동 생성·시드
 ├── l2_derived/exports 스크리닝 산출물(CSV export 등)을 두는 자리
@@ -110,6 +110,16 @@ data/
 - `open/high/low/close/volume`은 FDR OHLCV 수집분(`source='fdr'`), `amount`(거래대금)은 제공 소스가 없어 현재 NULL.
 - `marcap`/`listed_shares`는 같은 (종목, 날짜)의 `l1b_market_observation` 스냅샷이 있으면 조인으로 채워진다(당일 스냅샷분만). 과거 일자의 시총·상장주식수는 NULL이며, pykrx 등 과거 시총 소스 도입 전까지 그대로 둔다.
 - 백필: `uv run python main.py ingest market --ohlcv-from 2016` (전 종목 × 월 윈도우 순회, 원본 csv.gz 보존은 기존과 동일).
+
+### KRX OpenAPI (공식 키, 과거 시총 백필)
+
+KRX 정보공개서비스 OpenAPI(`data-dbg.krx.co.kr`)는 **공식 승인 키**로 일자별·시장별 전 종목 시세를 제공한다. 스크레이핑인 FDR과 달리 과거 일자의 시가총액·상장주식수·거래대금까지 낸다.
+
+- 키: `.env`의 `KRX_API_KEY` (요청 헤더 `AUTH_KEY`; 로그·DB에 저장하지 않음). 401 = 미승인/비활성 키.
+- 엔드포인트: `sto/stk_bydd_trd`(KOSPI), `sto/ksq_bydd_trd`(KOSDAQ). 파라미터는 `basDd=YYYYMMDD` 하나 — **시장당 1콜/일**로 전 종목이 나온다.
+- 백필: `uv run python main.py ingest market --krx-from 2016 [--krx-to D]` — 해당 연도 1월 1일부터 종료일(기본 오늘)까지 달력 일자를 순회(2콜/일, 순차, 인위적 sleep 없음). 주말·공휴일은 0행 응답이라 그대로 원본만 보존하고 넘어간다. 재개 안전: (시장, 일자) 단위 `request_fingerprint`가 `l1a_raw_file`(source='krx')에 있으면 네트워크 호출 없이 스킵.
+- 원본 보존: 응답 JSON을 gzip으로 `data/l1_raw/market/krx_openapi/<MARKET>_<yyyymmdd>.json.gz`에 저장(sha256은 gzip 전 바이트 기준).
+- 정규화 규칙: `ISU_CD`의 접미(또는 포함 위치)가 6자리 종목코드와 일치하면 매칭(선행 0 코드 포함, 숫자 변환 없음). 신규 (종목, 일자) 행은 `source='krx'`로 전 컬럼 삽입. **FDR 백필로 이미 있는 행에는 NULL-채움(NULL-fill)만 적용** — `marcap_text`/`listed_shares_text`/`amount_text`(및 NULL인 `open/high/low`) 중 기존 값이 NULL인 컬럼만 UPDATE하며, 비NULL 값과 `source`는 절대 덮어쓰지 않는다(최초 기록 우선 원칙의 문서화된 유일한 예외).
 
 ### 지표 레이어: L2a vs L2b
 

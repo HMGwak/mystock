@@ -4,7 +4,7 @@ Subcommands:
 
     ingest corplist                     corpCode.xml + company.json profiles
     ingest dart [--years Y0-Y1] [--corp CODE]
-    ingest market [--date D] [--ohlcv-from Y]
+    ingest market [--date D] [--ohlcv-from Y] [--krx-from Y] [--krx-to D]
     update                              incremental: corplist refresh + filing
                                         discovery + new filings + today's market
     compute [--as-of TS]                full indicator recompute
@@ -44,6 +44,16 @@ from mystock.ingestion.dart import (
     ingest_company_profiles,
     ingest_corplist,
 )
+from mystock.ingestion.krx_openapi import (
+    MARKETS,
+    KrxApiError,
+    KrxAuthError,
+    KrxOpenApiClient,
+    ingested_fingerprints,
+    krx_file_path,
+    persist_krx_fetch,
+    request_fingerprint,
+)
 from mystock.ingestion.market import (
     FdrClient,
     MarketSourceError,
@@ -51,6 +61,7 @@ from mystock.ingestion.market import (
     persist_fetch,
     snapshot_file_path,
 )
+from mystock.ingestion.normalize_krx import normalize_krx_bydd
 from mystock.ingestion.normalize_market import normalize_ohlcv, normalize_snapshot
 from mystock.ingestion.service import (
     BOOTSTRAP_REPRT_CODES,
@@ -315,8 +326,73 @@ def _ingest_market_snapshot(rt: _Runtime, client: FdrClient, day: date) -> str:
     )
 
 
+def _cmd_ingest_market_krx(rt: _Runtime, year_from: int, to_date: date | None) -> int:
+    """KRX OpenAPI historical backfill: 2 calls/day (KOSPI+KOSDAQ), sequential.
+
+    Resume-safe: a (market, day) is done when its request_fingerprint exists in
+    l1a_raw_file (source='krx'); already-ingested days cost zero network calls.
+    Non-trading days return 0 rows and are persisted (so resume skips them).
+    """
+    key = rt.settings.krx_api_key
+    if key is None:
+        print("KRX_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
+        return 2
+    start = date(year_from, 1, 1)
+    end = min(to_date or datetime.now(KST).date(), datetime.now(KST).date())
+    if start > end:
+        print(f"백필 범위 오류: {start} > {end}", file=sys.stderr)
+        return 2
+    known = ingested_fingerprints(rt.conn)
+    fetched = skipped = normalized_rows = 0
+    try:
+        with KrxOpenApiClient(key.get_secret_value()) as client:
+            day = start
+            day_index = 0
+            total_days = (end - start).days + 1
+            while day <= end:
+                day_index += 1
+                for market in MARKETS:
+                    fingerprint = request_fingerprint(market, day)
+                    if fingerprint in known:
+                        skipped += 1
+                        continue
+                    fetch = client.fetch_bydd(market, day)
+                    raw_id = persist_krx_fetch(
+                        rt.conn,
+                        fetch,
+                        file_path=krx_file_path(
+                            rt.settings.l1_market_krx_openapi_dir, market, day
+                        ),
+                        data_root=rt.settings.data_root,
+                    )
+                    known.add(fingerprint)
+                    fetched += 1
+                    if fetch.rows:
+                        result = normalize_krx_bydd(rt.conn, raw_id, day, fetch.rows)
+                        normalized_rows += result.inserted_rows + result.null_filled_rows
+                if day_index % 50 == 0 or day == end:
+                    print(
+                        f"krx backfill {day.isoformat()} ({day_index}/{total_days} days):"
+                        f" {fetched} fetched, {skipped} skipped, {normalized_rows} rows"
+                    )
+                day += timedelta(days=1)
+    except KrxAuthError as exc:
+        print(f"KRX 인증 실패: {exc}", file=sys.stderr)
+        return 2
+    except KrxApiError as exc:
+        print(f"KRX 수집 실패: {exc}", file=sys.stderr)
+        return 2
+    print(
+        f"krx done: {fetched} fetched, {skipped} skipped (already ingested),"
+        f" {normalized_rows} rows written"
+    )
+    return 0
+
+
 def _cmd_ingest_market(args: argparse.Namespace) -> int:
     rt = _open_runtime()
+    if args.krx_from is not None:
+        return _cmd_ingest_market_krx(rt, args.krx_from, args.krx_to)
     day = args.date or datetime.now(KST).date()
     client = FdrClient()
     try:
@@ -551,6 +627,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         metavar="Y",
         help="해당 연도 1월부터 전 종목 OHLCV 백필",
+    )
+    p_market.add_argument(
+        "--krx-from",
+        type=int,
+        metavar="Y",
+        help="해당 연도 1월 1일부터 KRX OpenAPI 일별 시세 백필 (시장당 1콜/일)",
+    )
+    p_market.add_argument(
+        "--krx-to",
+        type=_date_arg,
+        metavar="D",
+        help="KRX OpenAPI 백필 종료일 (기본: 오늘)",
     )
     p_market.set_defaults(handler=_cmd_ingest_market)
 
