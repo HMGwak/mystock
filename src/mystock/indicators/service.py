@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Final
+from typing import Final, Literal
 
 from mystock.domain.facts import CorporationProfile, FinancialFact, MarketPoint
 from mystock.domain.identifiers import (
@@ -73,6 +73,19 @@ ALL_DEFINITIONS: Final[tuple[IndicatorDefinition, ...]] = (*CATALOG_A, *CATALOG_
 VALUATION_CODES: Final[frozenset[str]] = frozenset(
     d.code for d in CATALOG_B if isinstance(d, ValuationDefinition)
 )
+
+# L2a/L2b split: "statements" (L2a) = financial-statement-derived only;
+# "market" (L2b) = market-data-coupled (the 4 price_to_* valuation ratios).
+# "all" is the current full-catalog behavior.
+LayerSelection = Literal["all", "statements", "market"]
+
+STATEMENT_CODES: Final[frozenset[str]] = frozenset(
+    d.code for d in ALL_DEFINITIONS if d.layer == "statements"
+)
+MARKET_CODES: Final[frozenset[str]] = frozenset(
+    d.code for d in ALL_DEFINITIONS if d.layer == "market"
+)
+assert MARKET_CODES == VALUATION_CODES  # market layer IS the valuation set
 
 _TS_FORMATS: Final = ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d", "%Y%m%d")
 
@@ -365,13 +378,14 @@ def _input_fingerprint(
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
-def _selection_policy_json(snapshot: SnapshotSpec) -> str:
+def _selection_policy_json(snapshot: SnapshotSpec, layer: LayerSelection) -> str:
     return json.dumps(
         {
             "available_as_of": _iso(snapshot.available_as_of),
             "ingested_through": _iso(snapshot.ingested_through),
             "scope_order": list(snapshot.scope_order),
             "restatement_policy": snapshot.restatement_policy,
+            "layer": layer,
         },
         sort_keys=True,
     )
@@ -488,9 +502,16 @@ def recompute_indicators(
     reader: Layer1Reader | None = None,
     resolver: AccountResolver | None = None,
     definitions: Iterable[IndicatorDefinition] | None = None,
+    layer: LayerSelection = "all",
     now: Callable[[], datetime] = _utc_now,
 ) -> ComputeRunId:
     """Run one full recompute and publish it atomically. Returns the run id.
+
+    ``layer`` selects which definition layer is published: "statements" (L2a,
+    corporation-subject rows only, zero security-subject rows), "market" (L2b,
+    only the market-data-coupled valuation ratios), or "all" (both, the
+    current default). The requested layer is recorded in
+    compute_run.selection_policy_json.
 
     On ANY unexpected exception the run is recorded as failed (separate
     transaction, zero indicator_value rows) and the exception is swallowed
@@ -499,6 +520,9 @@ def recompute_indicators(
     reader = reader if reader is not None else Layer1Reader(conn)
     resolver = resolver if resolver is not None else AccountResolver()
     catalog = tuple(definitions) if definitions is not None else ALL_DEFINITIONS
+    if layer != "all":
+        wanted: frozenset[str] = STATEMENT_CODES if layer == "statements" else MARKET_CODES
+        catalog = tuple(d for d in catalog if d.code in wanted)
     started_at = _iso(now())
 
     try:
@@ -512,7 +536,7 @@ def recompute_indicators(
                     _iso(snapshot.ingested_through),
                     FORMULA_SET_VERSION,
                     ACCOUNT_MAP_VERSION,
-                    _selection_policy_json(snapshot),
+                    _selection_policy_json(snapshot, layer),
                     "0" * 64,  # no trustworthy fingerprint for a failed run
                     "failed",
                     json.dumps({"error": f"{type(exc).__name__}: {exc}"}),
@@ -541,7 +565,7 @@ def recompute_indicators(
                     _iso(snapshot.ingested_through),
                     FORMULA_SET_VERSION,
                     ACCOUNT_MAP_VERSION,
-                    _selection_policy_json(snapshot),
+                    _selection_policy_json(snapshot, layer),
                     fingerprint,
                     "failed",
                     json.dumps(
@@ -567,7 +591,7 @@ def recompute_indicators(
                 _iso(snapshot.ingested_through),
                 FORMULA_SET_VERSION,
                 ACCOUNT_MAP_VERSION,
-                _selection_policy_json(snapshot),
+                _selection_policy_json(snapshot, layer),
                 fingerprint,
                 "complete",
                 None,

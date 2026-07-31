@@ -88,6 +88,15 @@ data/
 
 정정공시가 나와도 원본은 append-only로 쌓이고, 지표 계산 시에는 같은 보고서의 **최신 접수분**만 사용된다. 원본을 지우지 않으므로 계산식을 고쳐도 재수집 없이 `compute`만 다시 돌리면 된다.
 
+### 지표 레이어: L2a vs L2b
+
+Layer 2 지표는 두 층으로 나뉜다(지표 정의의 `layer` 태그 + `canonical_metric.layer` 컬럼에 명시).
+
+- **L2a (`statements`, 재무제표 유래)**: 파싱된 재무제표만으로 계산되는 모든 지표 — 수익성·안정성·회전율·성장·현금흐름·Piotroski. 법인(corporation) subject로 발행된다. `uv run python main.py compute --layer statements`로 L2a만 계산할 수 있으며, 이 run에는 security-subject 행이 0건이다. **현재는 이 모드가 정상 사용법**이다: L2a run 위에서 `screen`을 돌리면 시세 결합 항목(예: `price_to_earnings_ratio`)은 기존 결측 정책대로 `missing`으로 처리된다(오류 아님).
+- **L2b (`market`, 시세 결합, 예정)**: 시가총액이 필요한 4개 가치 지표(`price_to_earnings_ratio`/`price_to_book_ratio`/`price_to_sales_ratio`/`price_to_cash_flow_ratio`)만 해당. 종목(security) subject로 발행되며 `compute --layer market`으로 따로 계산 가능. 시세 시계열 수집 정책이 확정되기 전까지는 명시적 별도 레이어로 유보해 둔다.
+
+기본값 `--layer all`은 종전 동작(두 레이어 전부)과 동일하며, 요청한 레이어는 `compute_run.selection_policy_json`에 기록된다.
+
 ## 6. 스코어카드 가중치 변경
 
 스코어카드는 코드로 정의된다: `src/mystock/screening/scorecards.py`

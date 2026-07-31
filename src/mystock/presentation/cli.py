@@ -418,7 +418,7 @@ def _cmd_compute(args: argparse.Namespace) -> int:
     rt = _open_runtime()
     as_of = args.as_of or datetime.now(UTC)
     snapshot = SnapshotSpec(available_as_of=as_of, ingested_through=datetime.now(UTC))
-    run_id = recompute_indicators(rt.conn, snapshot)
+    run_id = recompute_indicators(rt.conn, snapshot, layer=args.layer)
     info = latest_compute_run(rt.conn, int(run_id))
     if info is None or info.status != "complete":
         detail = info.detail_json if info else "no run row"
@@ -428,6 +428,7 @@ def _cmd_compute(args: argparse.Namespace) -> int:
         f"compute_run {info.id}:",
         (
             ("status", info.status),
+            ("layer", args.layer),
             ("available_as_of", info.available_as_of),
             ("input fingerprint", f"{info.input_fingerprint[:16]}…"),
             ("finished at", info.finished_at),
@@ -565,6 +566,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=_as_of,
         metavar="TS",
         help="스냅샷 기준 시각 (기본: 지금; 이후 접수분 제외)",
+    )
+    p_compute.add_argument(
+        "--layer",
+        choices=("all", "statements", "market"),
+        default="all",
+        help="발행할 지표 레이어: statements=L2a(재무제표 유래만, security-subject 0건),"
+        " market=L2b(price_to_* 만), all=전체 (기본)",
     )
     p_compute.set_defaults(handler=_cmd_compute)
 

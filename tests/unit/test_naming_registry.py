@@ -26,7 +26,7 @@ def test_seed_completeness_matches_frozen_contract(tmp_path: Path) -> None:
     conn = sqlite3.connect(db)
     try:
         rows = conn.execute(
-            "SELECT code, kind, name_ko, name_en, aka, statement_kind, unit,"
+            "SELECT code, kind, name_ko, name_en, aka, statement_kind, unit, layer,"
             " added_version FROM canonical_metric ORDER BY code"
         ).fetchall()
         columns = {
@@ -43,11 +43,12 @@ def test_seed_completeness_matches_frozen_contract(tmp_path: Path) -> None:
         "aka",
         "statement_kind",
         "unit",
+        "layer",
         "added_version",
     }
     expected = tuple(sorted(CANONICAL_REGISTRY, key=lambda row: row.code))
-    assert tuple(RegistryRow(*row[:7]) for row in rows) == expected
-    assert all(row[7] == "1" for row in rows)
+    assert tuple(RegistryRow(*row[:8]) for row in rows) == expected
+    assert all(row[8] == "1" for row in rows)
     # The frozen contract seeds 40 codes (19 account + 1 both + 20 indicator).
     assert len(rows) == 40
     kinds = {row.kind for row in expected}
@@ -82,6 +83,26 @@ def test_registry_drift_is_rejected(tmp_path: Path) -> None:
     conn.close()
     with pytest.raises(RuntimeError, match="does not match the frozen fallback"):
         load_registry(db)
+
+
+def test_registry_layer_marks_l2a_l2b_split() -> None:
+    layers = {row.code: row.layer for row in CANONICAL_REGISTRY}
+    assert set(layers.values()) == {"statements", "market"}
+    # L2b (market): only the 4 market-cap-coupled valuation ratios.
+    market = {code for code, layer in layers.items() if layer == "market"}
+    assert market == {
+        "price_to_earnings_ratio",
+        "price_to_book_ratio",
+        "price_to_sales_ratio",
+        "price_to_cash_flow_ratio",
+    }
+    # L2a (statements): all accounts and every other indicator.
+    assert all(
+        row.layer == "statements"
+        for row in CANONICAL_REGISTRY
+        if row.kind in ("account", "both") or row.code not in market
+    )
+    assert len(CANONICAL_REGISTRY) == 40
 
 
 def test_unregistered_code_rejected_in_alias_entries() -> None:

@@ -52,6 +52,13 @@ FORMULA_SET_VERSION: Final = "1"
 BASIS_ANNUAL: Final = "annual"
 UNIT_RATIO: Final = "ratio"
 
+# L2a/L2b split: "statements" (Layer 2a) indicators are derived purely from
+# parsed financial statements; "market" (Layer 2b) indicators couple in market
+# data (market cap). The market layer is deferred - see README.
+IndicatorLayer = Literal["statements", "market"]
+LAYER_STATEMENTS: Final[IndicatorLayer] = "statements"
+LAYER_MARKET: Final[IndicatorLayer] = "market"
+
 # Stable reason codes persisted in indicator_value.reason_code.
 REASON_MISSING_METRIC: Final = "missing_metric"
 REASON_MISSING_PRIOR_PERIOD: Final = "missing_prior_period"
@@ -138,6 +145,7 @@ class RatioDefinition:
     denominator: _Term
     financial_applicable: bool = True
     version: str = FORMULA_SET_VERSION
+    layer: IndicatorLayer = LAYER_STATEMENTS
 
     def compute(self, context: IndicatorContext) -> IndicatorResult:
         if (
@@ -401,6 +409,7 @@ class GrowthDefinition:
     code: str
     metric: CanonicalMetric
     version: str = FORMULA_SET_VERSION
+    layer: IndicatorLayer = LAYER_STATEMENTS
 
     def compute(self, context: IndicatorContext) -> IndicatorResult:
         def result(
@@ -463,6 +472,7 @@ class CagrDefinition:
     metric: CanonicalMetric
     years: int
     version: str = FORMULA_SET_VERSION
+    layer: IndicatorLayer = LAYER_STATEMENTS
 
     def compute(self, context: IndicatorContext) -> IndicatorResult:
         def result(
@@ -528,6 +538,7 @@ class CashLevelDefinition:
     code: str
     metric: CanonicalMetric
     version: str = FORMULA_SET_VERSION
+    layer: IndicatorLayer = LAYER_STATEMENTS
 
     def compute(self, context: IndicatorContext) -> IndicatorResult:
         def result(
@@ -577,6 +588,7 @@ class FcfDefinition:
 
     code: str
     version: str = FORMULA_SET_VERSION
+    layer: IndicatorLayer = LAYER_STATEMENTS
 
     def compute(self, context: IndicatorContext) -> IndicatorResult:
         def result(
@@ -659,6 +671,7 @@ class ValuationDefinition:
     code: str
     denominator: _Term
     version: str = FORMULA_SET_VERSION
+    layer: IndicatorLayer = LAYER_MARKET
 
     def compute(self, context: IndicatorContext) -> IndicatorResult:
         def result(
@@ -874,6 +887,7 @@ class PiotroskiItemDefinition:
     code: str
     item_index: int
     version: str = FORMULA_SET_VERSION
+    layer: IndicatorLayer = LAYER_STATEMENTS
 
     def compute(self, context: IndicatorContext) -> IndicatorResult:
         inputs = _fscore_inputs(context)
@@ -902,6 +916,7 @@ class PiotroskiScoreDefinition:
 
     code: str
     version: str = FORMULA_SET_VERSION
+    layer: IndicatorLayer = LAYER_STATEMENTS
 
     def compute(self, context: IndicatorContext) -> IndicatorResult:
         inputs = _fscore_inputs(context)

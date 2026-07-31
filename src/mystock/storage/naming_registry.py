@@ -17,9 +17,15 @@ Schema::
         aka TEXT NOT NULL DEFAULT '',
         statement_kind TEXT,
         unit TEXT,
+        layer TEXT NOT NULL DEFAULT 'statements'
+            CHECK(layer IN ('statements','market')),
         added_version TEXT NOT NULL DEFAULT '1',
         PRIMARY KEY(code)
     )
+
+``layer`` marks the L2 split: ``statements`` (L2a, derived purely from parsed
+financial statements) vs ``market`` (L2b, coupled to market data; only the 4
+price_to_* valuation indicators - deferred).
 
 stdlib-only (sqlite3/pathlib) so the pure account-mapping layer can load it
 without pulling in pydantic settings or the main-DB layer.
@@ -45,6 +51,7 @@ class RegistryRow(NamedTuple):
     aka: str
     statement_kind: str | None
     unit: str | None
+    layer: str = "statements"  # 'statements' (L2a) | 'market' (L2b)
 
 
 # Frozen fallback: mirrors the seeded registry exactly (order included).
@@ -127,13 +134,13 @@ CANONICAL_REGISTRY: Final[tuple[RegistryRow, ...]] = (
                 "영업현금흐름 대비 순이익", "Operating Cash Flow to Net Income",
                 "accruals ratio inverse", None, "ratio"),
     RegistryRow("price_to_earnings_ratio", "indicator", "주가수익비율",
-                "Price-to-Earnings Ratio", "PER, P/E", None, "ratio"),
+                "Price-to-Earnings Ratio", "PER, P/E", None, "ratio", "market"),
     RegistryRow("price_to_book_ratio", "indicator", "주가순자산비율",
-                "Price-to-Book Ratio", "PBR, P/B", None, "ratio"),
+                "Price-to-Book Ratio", "PBR, P/B", None, "ratio", "market"),
     RegistryRow("price_to_sales_ratio", "indicator", "주가매출비율",
-                "Price-to-Sales Ratio", "PSR, P/S", None, "ratio"),
+                "Price-to-Sales Ratio", "PSR, P/S", None, "ratio", "market"),
     RegistryRow("price_to_cash_flow_ratio", "indicator", "주가현금흐름비율",
-                "Price-to-Cash-Flow Ratio", "PCR, P/CF", None, "ratio"),
+                "Price-to-Cash-Flow Ratio", "PCR, P/CF", None, "ratio", "market"),
     RegistryRow("piotroski_f_score", "indicator", "피오트로스키 점수", "Piotroski F-Score",
                 "F-score", None, "score"),
 )
@@ -149,6 +156,8 @@ CREATE TABLE IF NOT EXISTS canonical_metric (
     aka TEXT NOT NULL DEFAULT '',
     statement_kind TEXT,
     unit TEXT,
+    layer TEXT NOT NULL DEFAULT 'statements'
+        CHECK(layer IN ('statements','market')),
     added_version TEXT NOT NULL DEFAULT '1',
     PRIMARY KEY(code)
 )
@@ -156,8 +165,8 @@ CREATE TABLE IF NOT EXISTS canonical_metric (
 
 _INSERT_SQL: Final = (
     "INSERT INTO canonical_metric"
-    " (code, kind, name_ko, name_en, aka, statement_kind, unit, added_version)"
-    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    " (code, kind, name_ko, name_en, aka, statement_kind, unit, layer, added_version)"
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 
@@ -189,7 +198,7 @@ def load_registry(path: Path = DEFAULT_MAPPING_DB_PATH) -> tuple[RegistryRow, ..
         rows = tuple(
             RegistryRow(*record)
             for record in conn.execute(
-                "SELECT code, kind, name_ko, name_en, aka, statement_kind, unit"
+                "SELECT code, kind, name_ko, name_en, aka, statement_kind, unit, layer"
                 " FROM canonical_metric ORDER BY code"
             )
         )

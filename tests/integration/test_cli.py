@@ -258,7 +258,9 @@ def test_update(test_settings, fake_dart_client, monkeypatch, capsys) -> None:
 
 
 def test_compute(test_settings, monkeypatch, capsys) -> None:
-    monkeypatch.setattr(cli, "recompute_indicators", lambda conn, snapshot: 3)
+    monkeypatch.setattr(
+        cli, "recompute_indicators", lambda conn, snapshot, layer="all": 3
+    )
     monkeypatch.setattr(
         cli,
         "latest_compute_run",
@@ -276,7 +278,9 @@ def test_compute(test_settings, monkeypatch, capsys) -> None:
 
 
 def test_compute_failed_run_exit_2(test_settings, monkeypatch, capsys) -> None:
-    monkeypatch.setattr(cli, "recompute_indicators", lambda conn, snapshot: 4)
+    monkeypatch.setattr(
+        cli, "recompute_indicators", lambda conn, snapshot, layer="all": 4
+    )
     monkeypatch.setattr(
         cli,
         "latest_compute_run",
