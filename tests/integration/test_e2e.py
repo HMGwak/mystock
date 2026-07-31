@@ -1,0 +1,420 @@
+"""End-to-end cycle + real-API smoke (plan todo 17).
+
+Offline e2e (default test runs): fixture raw payloads -> ingest -> compute ->
+screen on a tmp data_root, with hand-calculated expectations:
+
+- Samsung-like fixture corp (dart_fnltt_e2e_samsung_like_11011.json, 천원):
+    ROE = 26,500,000 / ((344,900,000 + 318,700,000) / 2) = 26,500,000 / 331,800,000
+    debt_ratio = 98,700,000 / 344,900,000
+    current_ratio = 250,000,000 / 100,000,000 = 2.5
+    FCF = 45,100,000 - |-38,500,000| = 6,600,000 (> 0)
+    PER = marcap 318,000,000,000원 / net_income 26,500,000천원=26,500,000,000원 = 12
+  -> default_balanced screen PASSES (rank 1); ROE (0.0799 < 0.1) scores 0,
+     while f_score/debt_ratio/PER/FCF pass -> total 0.25+0.2+0.15+0.15.
+- Bank fixture corp (dart_fnltt_e2e_bank_11011.json, industry_code 64111):
+    debt_ratio is not_applicable (financial sector), and the corporation is
+    excluded from the default universe with a recorded reason.
+
+fnlttSinglAcntAll responses carry no rcept_dt, so after ingestion the test
+sets filing.accepted_at to the fixture receipt date (2026-03-31) - the value
+list.json discovery would have supplied - to make the filings visible to the
+point-in-time compute snapshot.
+
+Real-API smoke (``-m real``, requires MYSTOCK_REAL=1 and DART_API_KEY in .env;
+deselected by default via pyproject addopts): real DART ingestion of 3
+companies for one year + one real FDR snapshot. OFS-only selection rule
+(deterministic): from the FDR KRX-MARCAP snapshot, KOSDAQ common shares by
+market cap ascending (stock_code tiebreak); the FIRST candidate whose CFS
+request returns vendor status 013 (i.e. ingest falls back to OFS) is adopted;
+corp_class='K' is then verified via company.json. Raw responses are copied
+into tests/fixtures/raw/ and scanned for the API key.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import os
+import sqlite3
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from mystock.config import Settings
+from mystock.indicators.models import SnapshotSpec
+from mystock.indicators.service import recompute_indicators
+from mystock.ingestion.dart import DartClient, RawFileStore
+from mystock.ingestion.service import ingest_dart_report
+from mystock.screening.scorecards import DEFAULT_BALANCED
+from mystock.screening.service import run_screen
+from mystock.screening.universe import classify_preferred
+from mystock.storage.database import connect
+from mystock.storage.migrations import migrate
+
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "raw"
+SAMSUNG_FIXTURE = FIXTURES / "dart_fnltt_e2e_samsung_like_11011.json"
+BANK_FIXTURE = FIXTURES / "dart_fnltt_e2e_bank_11011.json"
+
+API_KEY = "e2e-test-key-not-real"
+SAMSUNG_CORP = "00126380"
+BANK_CORP = "00987654"
+RECEIPT_DATE = "2026-03-31"  # fixture 사업보고서 접수일 (list.json would supply rcept_dt)
+AS_OF = datetime(2026, 7, 31, tzinfo=UTC)
+INGESTED_THROUGH = datetime(2026, 8, 1, tzinfo=UTC)
+TRADE_DATE = "2026-07-30"
+
+# Hand-calculated expectations (amounts in the fixture are 천원; ratios unitless).
+ROE_EXPECTED = Decimal(26_500_000) / Decimal(331_800_000)
+DEBT_RATIO_EXPECTED = Decimal(98_700_000) / Decimal(344_900_000)
+CURRENT_RATIO_EXPECTED = Decimal("2.5")
+PER_EXPECTED = Decimal(318_000_000_000) / Decimal(26_500_000_000)
+
+
+def _settings(tmp_path: Path) -> Settings:
+    return Settings(dart_api_key=SecretStr(API_KEY), data_root=tmp_path / "data")
+
+
+def _seed_corporation(
+    conn: sqlite3.Connection,
+    corp_code: str,
+    name: str,
+    stock_code: str,
+    industry_code: str,
+    *,
+    market_cap: str,
+) -> int:
+    """Corporation + non-financial/financial profile + KOSPI common share + quote."""
+    cursor = conn.execute(
+        "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+        (corp_code, name, "2026-07-30T00:00:00.000Z"),
+    )
+    corp_id = int(cursor.lastrowid)
+    conn.execute(
+        "INSERT INTO corporation_profile (corporation_id, corp_class, industry_code,"
+        " fiscal_month, updated_at) VALUES (?, 'Y', ?, 12, ?)",
+        (corp_id, industry_code, "2026-07-30T00:00:00.000Z"),
+    )
+    sec_cursor = conn.execute(
+        "INSERT INTO security (corporation_id, stock_code, security_name, market,"
+        " created_at) VALUES (?, ?, ?, 'KOSPI', ?)",
+        (corp_id, stock_code, name, "2026-07-30T00:00:00.000Z"),
+    )
+    conn.execute(
+        "INSERT INTO market_observation (security_id, trade_date, close_text,"
+        " market_cap_text, listed_shares_text, currency, observed_at)"
+        " VALUES (?, ?, '53000', ?, '6000000', 'KRW', ?)",
+        (int(sec_cursor.lastrowid), TRADE_DATE, market_cap, "2026-07-30T00:00:00.000Z"),
+    )
+    return corp_id
+
+
+class _FinancialRouter:
+    """Serve fixture payloads keyed by (corp_code, fs_div)."""
+
+    def __init__(self, payloads: dict[tuple[str, str], bytes]) -> None:
+        self.payloads = payloads
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/fnlttSinglAcntAll.json"
+        key = (request.url.params["corp_code"], request.url.params["fs_div"])
+        assert key in self.payloads, f"unexpected request {key}"
+        return httpx.Response(200, content=self.payloads[key])
+
+
+@pytest.fixture
+def e2e_db(tmp_path: Path):
+    """Ingest both fixture corps into a tmp DB; yield (conn, settings, corp ids)."""
+    settings = _settings(tmp_path)
+    conn = connect(settings.db_path)
+    migrate(conn)
+    samsung_id = _seed_corporation(
+        conn, SAMSUNG_CORP, "삼성유사전자", "005930", "26111", market_cap="318000000000"
+    )
+    bank_id = _seed_corporation(
+        conn, BANK_CORP, "테스트금융지주", "055550", "64111", market_cap="90000000000"
+    )
+    conn.commit()
+    router = _FinancialRouter(
+        {
+            (SAMSUNG_CORP, "CFS"): SAMSUNG_FIXTURE.read_bytes(),
+            (BANK_CORP, "CFS"): BANK_FIXTURE.read_bytes(),
+        }
+    )
+    client = DartClient(API_KEY, transport=httpx.MockTransport(router), sleep=lambda _s: None)
+    try:
+        for corp_code in (SAMSUNG_CORP, BANK_CORP):
+            result = ingest_dart_report(
+                conn,
+                client,
+                RawFileStore(conn),
+                settings,
+                corp_code=corp_code,
+                bsns_year="2025",
+                reprt_code="11011",
+                today=date(2026, 7, 30),
+            )
+            assert result.outcome == "data"
+            assert result.scope == "CFS"
+            assert result.errors == ()
+        # fnlttSinglAcntAll carries no rcept_dt; simulate discovery's accepted_at.
+        conn.execute("UPDATE filing SET accepted_at = ?", (RECEIPT_DATE,))
+        conn.commit()
+        yield conn, samsung_id, bank_id
+    finally:
+        client.close()
+        conn.close()
+
+
+def _compute(conn: sqlite3.Connection) -> int:
+    run_id = recompute_indicators(
+        conn, SnapshotSpec(available_as_of=AS_OF, ingested_through=INGESTED_THROUGH)
+    )
+    status = conn.execute("SELECT status FROM compute_run WHERE id = ?", (int(run_id),)).fetchone()
+    assert status[0] == "complete"
+    return int(run_id)
+
+
+def _indicator(conn: sqlite3.Connection, run_id: int, corp_id: int, code: str):
+    return conn.execute(
+        "SELECT value_text, status, reason_code FROM indicator_value"
+        " WHERE compute_run_id = ? AND subject_kind = 'corporation' AND subject_id = ?"
+        " AND indicator_code = ?",
+        (run_id, corp_id, code),
+    ).fetchone()
+
+
+def test_e2e_samsung_like_hand_calculated_indicators(e2e_db) -> None:
+    conn, samsung_id, _bank_id = e2e_db
+    run_id = _compute(conn)
+
+    value_text, status, _ = _indicator(conn, run_id, samsung_id, "roe")
+    assert status == "ok"
+    assert Decimal(value_text) == ROE_EXPECTED
+
+    value_text, status, _ = _indicator(conn, run_id, samsung_id, "debt_ratio")
+    assert status == "ok"
+    assert Decimal(value_text) == DEBT_RATIO_EXPECTED
+
+    value_text, status, _ = _indicator(conn, run_id, samsung_id, "current_ratio")
+    assert status == "ok"
+    assert Decimal(value_text) == CURRENT_RATIO_EXPECTED
+
+    # PER is a security-subject valuation indicator: marcap 3180억 / NI 265억 = 12.
+    row = conn.execute(
+        "SELECT value_text, status FROM indicator_value"
+        " WHERE compute_run_id = ? AND subject_kind = 'security' AND indicator_code = 'per'",
+        (run_id,),
+    ).fetchone()
+    assert row[1] == "ok"
+    assert Decimal(row[0]) == PER_EXPECTED
+
+
+def test_e2e_bank_debt_ratio_not_applicable(e2e_db) -> None:
+    conn, _samsung_id, bank_id = e2e_db
+    run_id = _compute(conn)
+
+    value_text, status, reason_code = _indicator(conn, run_id, bank_id, "debt_ratio")
+    assert status == "not_applicable"
+    assert reason_code == "not_applicable_sector"
+    assert value_text is None
+
+    # The bank still gets applicable indicators computed (ROE: 4.5M / 50M avg).
+    value_text, status, _ = _indicator(conn, run_id, bank_id, "roe")
+    assert status == "ok"
+    assert Decimal(value_text) == Decimal(4_500_000) / Decimal(50_000_000)
+
+
+def test_e2e_screen_full_cycle(e2e_db) -> None:
+    conn, samsung_id, bank_id = e2e_db
+    run_id = _compute(conn)
+
+    screen_run_id = run_screen(conn, DEFAULT_BALANCED, compute_run_id=run_id)
+    rows = {
+        row[0]: row[1:]
+        for row in conn.execute(
+            "SELECT corporation_id, passed, rank, score_text, details_json"
+            " FROM screen_result WHERE screen_run_id = ?",
+            (screen_run_id,),
+        ).fetchall()
+    }
+
+    passed, rank, score_text, details = rows[samsung_id]
+    assert passed == 1
+    assert rank == 1
+    # F-score (6) 0.25 + debt_ratio 0.2 + PER 0.15 + FCF 0.15; ROE contributes 0.
+    assert Decimal(score_text) == Decimal("0.75")
+    term_outcomes = {t["indicator"]: t["outcome"] for t in json.loads(details)["terms"]}
+    assert term_outcomes["roe"] == "fail"  # 0.0799 < 0.1
+    assert term_outcomes["f_score"] == "pass"
+    assert term_outcomes["debt_ratio"] == "pass"
+    assert term_outcomes["per"] == "pass"
+    assert term_outcomes["fcf"] == "pass"
+
+    passed, rank, score_text, details = rows[bank_id]
+    assert passed == 0
+    assert rank is None
+    reasons = json.loads(details)["universe_exclusion"]["reasons"]
+    assert any(r["reason"] == "financial_sector" for r in reasons)
+
+
+# ---------------------------------------------------------------- real smoke
+
+REAL_ENV = "MYSTOCK_REAL"
+requires_real = pytest.mark.skipif(
+    os.environ.get(REAL_ENV) != "1", reason=f"real API smoke requires {REAL_ENV}=1"
+)
+
+SMOKE_YEAR = "2024"  # FY2024 사업보고서: filed by every listed corp, deterministic
+SMOKE_TARGETS = (("005930", "삼성전자", "samsung"), ("055550", "신한지주", "shinhan"))
+OFS_CANDIDATE_LIMIT = 10
+
+
+def _load_raw_bytes(conn: sqlite3.Connection, raw_file_id: int) -> tuple[bytes, str]:
+    file_path, codec, vendor_status = conn.execute(
+        "SELECT file_path, storage_codec, vendor_status FROM raw_file WHERE id = ?",
+        (raw_file_id,),
+    ).fetchone()
+    blob = Path(file_path).read_bytes()
+    return (gzip.decompress(blob) if codec == "gzip" else blob), vendor_status
+
+
+@pytest.mark.real
+@requires_real
+def test_smoke_real_dart_and_fdr(tmp_path: Path) -> None:
+    """Real DART: 3 corps x 1 year + real FDR snapshot; refresh raw fixtures."""
+    from mystock.ingestion.dart import ingest_company_profiles, ingest_corplist
+    from mystock.ingestion.market import FdrClient, persist_fetch, snapshot_file_path
+    from mystock.ingestion.normalize_market import normalize_snapshot
+
+    settings = Settings(data_root=tmp_path / "data")
+    api_key = settings.dart_api_key.get_secret_value()
+    conn = connect(settings.db_path)
+    migrate(conn)
+    client = DartClient.from_settings(settings)
+    store = RawFileStore(conn)
+    saved: list[Path] = []
+    try:
+        corplist = ingest_corplist(conn, client, store, settings)
+        print(f"\ncorplist: {corplist.corporations_upserted} corporations")
+
+        # One real FDR snapshot ingest (also the market-cap source for selection).
+        fdr_client = FdrClient()
+        today = date.today()
+        fetch = fdr_client.fetch_snapshot(as_of=today)
+        raw_id = persist_fetch(
+            conn, fetch, file_path=snapshot_file_path(settings.l1_market_snapshots_dir, today),
+            kind="snapshot",
+        )
+        snapshot_result = normalize_snapshot(conn, raw_id, today, fetch.records)
+        assert snapshot_result.inserted_rows > 0
+        snapshot_fixture = FIXTURES / f"market_snapshot_real_{today.isoformat()}.csv"
+        snapshot_fixture.write_bytes(fetch.csv_bytes)
+        saved.append(snapshot_fixture)
+        print(f"FDR snapshot {today}: {snapshot_result.inserted_rows} rows")
+
+        def corp_code_for(stock_code: str) -> str:
+            row = conn.execute(
+                "SELECT c.corp_code FROM corporation c"
+                " JOIN security s ON s.corporation_id = c.id WHERE s.stock_code = ?",
+                (stock_code,),
+            ).fetchone()
+            assert row is not None, f"stock {stock_code} not in corplist"
+            return str(row[0])
+
+        def ingest_and_report(stock_code: str, label: str):
+            corp_code = corp_code_for(stock_code)
+            result = ingest_dart_report(
+                conn, client, store, settings,
+                corp_code=corp_code, bsns_year=SMOKE_YEAR, reprt_code="11011",
+            )
+            print(
+                f"{label} ({stock_code}, corp_code={corp_code}): outcome={result.outcome}"
+                f" scope={result.scope} account_values={result.account_values}"
+                f" report_periods={result.report_periods}"
+            )
+            return corp_code, result
+
+        # (a) CFS-holding large cap + (b) financial holding company.
+        ingested = {}
+        for stock_code, name, slug in SMOKE_TARGETS:
+            _, result = ingest_and_report(stock_code, name)
+            assert result.outcome == "data"
+            assert result.scope == "CFS"
+            assert result.account_values > 0
+            ingested[stock_code] = (slug, result)
+
+        # (c) OFS-only: KOSDAQ common shares by market cap ascending; first CFS-013.
+        records = [r for r in fetch.records if r.get("market") == "KOSDAQ"]
+        candidates = []
+        for record in records:
+            code, name = str(record.get("code") or ""), str(record.get("name") or "")
+            marcap = record.get("marcap")
+            if not code or marcap is None:
+                continue
+            if classify_preferred(name, str(record.get("dept") or ""), code) is not None:
+                continue
+            candidates.append((int(Decimal(str(marcap))), code, name))
+        candidates.sort()  # marcap asc, stock_code tiebreak: deterministic
+
+        rationale: list[str] = []
+        ofs_pick = None
+        for marcap, code, name in candidates[:OFS_CANDIDATE_LIMIT]:
+            corp_code = corp_code_for(code)
+            ingest_company_profiles(conn, client, store, settings, corp_codes=[corp_code])
+            profile = conn.execute(
+                "SELECT corp_class FROM corporation_profile p"
+                " JOIN corporation c ON c.id = p.corporation_id WHERE c.corp_code = ?",
+                (corp_code,),
+            ).fetchone()
+            corp_class = profile[0] if profile is not None else None
+            if corp_class != "K":
+                rationale.append(
+                    f"  skipped {code} {name} (marcap={marcap}): corp_class={corp_class}"
+                )
+                continue
+            _, result = ingest_and_report(code, f"OFS-candidate {name}")
+            rationale.append(
+                f"  tried {code} {name} (marcap={marcap}, corp_class=K):"
+                f" CFS scope={result.scope} outcome={result.outcome}"
+            )
+            if result.scope == "OFS":
+                ofs_pick = (corp_code, code, name, marcap, result)
+                break
+        print("OFS-only selection rationale (marcap ascending, first CFS status 013):")
+        print("\n".join(rationale))
+        assert ofs_pick is not None, (
+            f"no OFS-only corp among the {OFS_CANDIDATE_LIMIT} smallest KOSDAQ caps"
+        )
+        ofs_corp_code, ofs_code, ofs_name, ofs_marcap, ofs_result = ofs_pick
+        assert ofs_result.account_values > 0
+        print(
+            f"SELECTED OFS-only: {ofs_code} {ofs_name} (corp_code={ofs_corp_code},"
+            f" marcap={ofs_marcap})"
+        )
+
+        # Every financial probe above was gated on corp_class='K'.
+        print("selected corp corp_class=K (verified before CFS probe)")
+
+        # Fixture refresh: copy the three corps' financial raws into fixtures/raw.
+        ingested[ofs_code] = (f"ofs_{ofs_code}", ofs_result)
+        for stock_code, (name, result) in ingested.items():
+            assert result.raw_file_ids
+            body, vendor_status = _load_raw_bytes(conn, result.raw_file_ids[-1])
+            assert vendor_status == "000"
+            dest = FIXTURES / f"dart_fnltt_real_{name}_{SMOKE_YEAR}_{result.scope}.json"
+            dest.write_bytes(body)
+            saved.append(dest)
+            print(f"saved fixture {dest.name} ({len(body)} bytes, stock={stock_code})")
+    finally:
+        client.close()
+        conn.close()
+
+    # The API key must not appear in ANY saved fixture file.
+    for path in FIXTURES.iterdir():
+        if path.is_file():
+            assert api_key.encode() not in path.read_bytes(), f"API key leaked into {path}"
+    assert len(saved) == 4
