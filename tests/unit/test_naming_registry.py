@@ -5,7 +5,7 @@ Covers: JSON completeness, unregistered-code rejection, scorecard consistency.
 
 import pytest
 
-from mystock.compute.accounts import AccountResolver
+from mystock.compute.account_mapping import AccountResolver
 from mystock.reference.canonical_metrics import (
     CANONICAL_REGISTRY,
     DEFAULT_JSON_PATH,

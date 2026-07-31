@@ -1,1 +1,1 @@
-"""Ingestion layer: DART client, market adapter, normalizers, ingest service."""
+"""Ingestion layer: dart/ and krx/ each provide client, collector, normalize."""

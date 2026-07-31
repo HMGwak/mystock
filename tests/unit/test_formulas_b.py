@@ -12,13 +12,13 @@ from decimal import Decimal
 
 import pytest
 
-from mystock.compute.accounts import AccountResolver, CanonicalMetric
+from mystock.compute.account_mapping import AccountResolver, CanonicalMetric
 from mystock.compute.catalog import (
     CATALOG_B,
     CATALOG_B_CODES,
     F_SCORE_ITEM_CODES,
 )
-from mystock.compute.models import (
+from mystock.compute.context import (
     IndicatorContext,
     IndicatorDefinition,
     MetricObservation,

@@ -6,7 +6,8 @@ point-in-time only. Market-cap selection and the valuation denominator policy
 (ValuationDefinition); this module only wires the denominator term.
 """
 
-from mystock.compute.terms import Term, ValuationDefinition
+from mystock.compute.definitions import ValuationDefinition
+from mystock.compute.terms import Term
 
 DEFINITION = ValuationDefinition(
     code="price_to_sales_ratio", denominator=Term("revenue", "flow_annual")

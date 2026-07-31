@@ -5,7 +5,7 @@ from decimal import Decimal
 
 import pytest
 
-from mystock.compute.accounts import (
+from mystock.compute.account_mapping import (
     ACCOUNT_MAP_VERSION,
     CANONICAL_METRICS,
     AccountResolver,

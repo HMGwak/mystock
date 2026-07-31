@@ -18,7 +18,7 @@ import logging
 from dataclasses import dataclass
 from decimal import Decimal
 
-from mystock.compute.models import IndicatorContext, IndicatorResult, MetricObservation
+from mystock.compute.context import IndicatorContext, IndicatorResult, MetricObservation
 from mystock.compute.terms import (
     FORMULA_SET_VERSION,
     LAYER_L2A,

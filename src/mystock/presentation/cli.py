@@ -32,8 +32,8 @@ from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 
-from mystock.compute.models import SnapshotSpec
-from mystock.compute.service import latest_compute_run, recompute_indicators
+from mystock.compute.context import SnapshotSpec
+from mystock.compute.engine import latest_compute_run, recompute_indicators
 from mystock.config import Settings
 from mystock.db.ingestion.dart import (
     BOOTSTRAP_REPRT_CODES,

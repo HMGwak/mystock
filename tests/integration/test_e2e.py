@@ -44,8 +44,8 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from mystock.compute.models import SnapshotSpec
-from mystock.compute.service import recompute_indicators
+from mystock.compute.context import SnapshotSpec
+from mystock.compute.engine import recompute_indicators
 from mystock.config import Settings
 from mystock.db.ingestion.dart import DartClient, RawFileStore, ingest_dart_report
 from mystock.db.storage.database import connect

@@ -5,7 +5,8 @@ returns the IndicatorResult. Term-resolution semantics (period selection,
 averaging, zero/missing policy) live in compute/terms.py.
 """
 
-from mystock.compute.terms import RatioDefinition, Term
+from mystock.compute.definitions import RatioDefinition
+from mystock.compute.terms import Term
 
 DEFINITION = RatioDefinition(
     code="interest_coverage_ratio",

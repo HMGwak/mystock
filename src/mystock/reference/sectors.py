@@ -2,8 +2,8 @@
 
 KSIC divisions 64 (금융업), 65 (보험 및 연금업), 66 (금융·보험 보조업) classify as
 ``financial``; everything else (including missing/blank industry_code) is
-``non_financial``. Both consumers - the account/indicator layer
-(:mod:`mystock.compute.accounts`, which needs the ``Sector`` label to gate
+``non_financial``. Both consumers - the formula layer
+(:mod:`mystock.compute.definitions`, which needs the ``Sector`` label to gate
 not_applicable indicators) and the universe layer
 (:mod:`mystock.screening.universe`, which needs a plain bool to exclude
 financial corporations from the default universe) - share this one map.

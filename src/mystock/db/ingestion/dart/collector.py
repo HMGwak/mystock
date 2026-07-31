@@ -919,14 +919,6 @@ def collection_status(conn: sqlite3.Connection, *, today: date | None = None) ->
     )
 
 
-def listed_stock_codes(conn: sqlite3.Connection) -> list[str]:
-    """All known stock codes (drives OHLCV backfill in `ingest market`)."""
-    return [
-        row[0]
-        for row in conn.execute("SELECT stock_code FROM l1b_security ORDER BY stock_code")
-    ]
-
-
 def latest_ingestion_runs(
     conn: sqlite3.Connection, *, limit: int = 5
 ) -> list[dict[str, object]]:

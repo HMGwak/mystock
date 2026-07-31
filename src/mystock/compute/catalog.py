@@ -10,6 +10,8 @@ L2b: second-order / non-L1b indicators (none in v1).
 
 from typing import Final
 
+from mystock.compute.context import IndicatorDefinition
+from mystock.compute.definitions import RatioDefinition, ValuationDefinition
 from mystock.compute.l2a.formula.price.valuation import (
     price_to_book_ratio,
     price_to_cash_flow_ratio,
@@ -45,8 +47,7 @@ from mystock.compute.l2a.formula.statements.solvency import (
     debt_to_equity_ratio,
     interest_coverage_ratio,
 )
-from mystock.compute.models import IndicatorDefinition
-from mystock.compute.terms import FORMULA_SET_VERSION, RatioDefinition, ValuationDefinition
+from mystock.compute.terms import FORMULA_SET_VERSION
 
 # Catalog A (profitability, solvency, efficiency): annual basis, unit "ratio".
 CATALOG_A: Final[tuple[RatioDefinition, ...]] = (

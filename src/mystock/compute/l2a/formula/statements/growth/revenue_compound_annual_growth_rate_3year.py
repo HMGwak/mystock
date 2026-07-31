@@ -5,7 +5,7 @@ looked up ~3*365 days back and full-year duration compatibility enforced by
 compute/terms.py (CagrDefinition); this module only wires metric + years.
 """
 
-from mystock.compute.terms import CagrDefinition
+from mystock.compute.definitions import CagrDefinition
 
 DEFINITION = CagrDefinition(
     code="revenue_compound_annual_growth_rate_3year", metric="revenue", years=3

@@ -15,7 +15,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Protocol
 
-from mystock.compute.accounts import AccountResolution, CanonicalMetric
+from mystock.compute.account_mapping import AccountResolution, CanonicalMetric
 from mystock.domain.facts import MarketPoint
 from mystock.domain.identifiers import (
     CorporationId,

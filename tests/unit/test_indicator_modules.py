@@ -14,14 +14,15 @@ import pytest
 
 from mystock.compute import catalog
 from mystock.compute.catalog import ALL_DEFINITIONS, MODULE_DEFINITIONS
-from mystock.compute.models import (
+from mystock.compute.context import (
     IndicatorContext,
     IndicatorResult,
     MetricObservation,
     SnapshotSpec,
     Subject,
 )
-from mystock.compute.terms import FORMULA_SET_VERSION, Term, ValuationDefinition
+from mystock.compute.definitions import ValuationDefinition
+from mystock.compute.terms import FORMULA_SET_VERSION, Term
 
 L2A_ROOT = Path(__file__).parents[2] / "src" / "mystock" / "compute" / "l2a" / "formula"
 L2B_DIR = Path(__file__).parents[2] / "src" / "mystock" / "compute" / "l2b"

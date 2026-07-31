@@ -37,7 +37,6 @@ from mystock.db.ingestion.dart.collector import (
     collection_status,
     ingest_dart_report,
     latest_ingestion_runs,
-    listed_stock_codes,
 )
 
 __all__ = (
@@ -70,7 +69,6 @@ __all__ = (
     "ingest_dart_report",
     "latest_filing_revision_token",
     "latest_ingestion_runs",
-    "listed_stock_codes",
     "normalize_report_name",
     "parse_company_profile",
     "parse_corplist_zip",

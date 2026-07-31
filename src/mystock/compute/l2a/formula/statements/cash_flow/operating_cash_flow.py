@@ -6,7 +6,7 @@ The level is not a ratio - the value is the reported amount, may be negative,
 and carries the observation's currency as its unit.
 """
 
-from mystock.compute.terms import CashLevelDefinition
+from mystock.compute.definitions import CashLevelDefinition
 
 DEFINITION = CashLevelDefinition(code="operating_cash_flow", metric="operating_cash_flow")
 

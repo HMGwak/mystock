@@ -27,6 +27,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Final
 
+from mystock.compute.context import IndicatorContext, IndicatorResult
+from mystock.compute.definitions import RatioDefinition
 from mystock.compute.l2a.formula.statements.efficiency import asset_turnover_ratio
 from mystock.compute.l2a.formula.statements.profitability import (
     gross_profit_margin,
@@ -36,7 +38,6 @@ from mystock.compute.l2a.formula.statements.solvency import (
     current_ratio,
     debt_to_equity_ratio,
 )
-from mystock.compute.models import IndicatorContext, IndicatorResult
 from mystock.compute.terms import (
     FORMULA_SET_VERSION,
     LAYER_L2A,
@@ -47,7 +48,6 @@ from mystock.compute.terms import (
     UNIT_BOOLEAN,
     UNIT_SCORE,
     IndicatorLayer,
-    RatioDefinition,
     Term,
     TermValue,
     build_result,
