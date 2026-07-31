@@ -255,6 +255,59 @@ def test_update(test_settings, fake_dart_client, monkeypatch, capsys) -> None:
     assert run_cli(["update"]) == 0
     out = capsys.readouterr().out
     assert "update summary" in out and "filings ingested" in out
+    assert "compute 생략" in out
+
+
+def test_update_chains_compute_on_new_filings(
+    test_settings, fake_dart_client, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(
+        cli,
+        "ingest_corplist",
+        lambda conn, client, store, settings, force=False: SimpleNamespace(
+            corporations_upserted=100, securities_upserted=90
+        ),
+    )
+    new_filing = SimpleNamespace(
+        corp_code="00126380",
+        receipt_no="20260731000001",
+        business_year="2025",
+        report_code="11013",
+        revision_token="20260731000001",
+    )
+    monkeypatch.setattr(
+        cli,
+        "discover_filings",
+        lambda conn, client, store, settings, *, start_date, end_date: SimpleNamespace(
+            pages_fetched=1, new_filings=(new_filing,), already_known=5
+        ),
+    )
+    monkeypatch.setattr(cli, "ingest_dart_report", lambda *a, **k: None)
+    fake_fdr = SimpleNamespace(fetch_snapshot=lambda as_of: SimpleNamespace(records=[]))
+    monkeypatch.setattr(cli, "FdrClient", lambda: fake_fdr)
+    monkeypatch.setattr(cli, "persist_fetch", lambda *a, **k: 1)
+    monkeypatch.setattr(
+        cli,
+        "normalize_snapshot",
+        lambda conn, raw_id, day, records: SimpleNamespace(
+            inserted_rows=10, flags=(), new_security_codes=()
+        ),
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(
+        cli,
+        "recompute_indicators",
+        lambda conn, snapshot, layer="all": calls.append(layer) or 7,
+    )
+    monkeypatch.setattr(
+        cli,
+        "latest_compute_run",
+        lambda conn, run_id=None: SimpleNamespace(id=7, status="complete"),
+    )
+    assert run_cli(["update"]) == 0
+    out = capsys.readouterr().out
+    assert calls == ["all"]
+    assert "run #7 complete" in out
 
 
 def test_compute(test_settings, monkeypatch, capsys) -> None:

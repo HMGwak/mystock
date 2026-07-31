@@ -487,6 +487,21 @@ def _cmd_update(_args: argparse.Namespace) -> int:
             ("filing failures", new_failed),
         ),
     )
+    if new_ingested > 0:
+        snapshot = SnapshotSpec(
+            available_as_of=datetime.now(UTC), ingested_through=datetime.now(UTC)
+        )
+        run_id = recompute_indicators(rt.conn, snapshot, layer="all")
+        info = latest_compute_run(rt.conn, int(run_id))
+        if info is None or info.status != "complete":
+            print("  ! compute 실패 (다음 update 때 재시도)", file=sys.stderr)
+            return 2
+        print(
+            f"정정/신규 반영 compute: run #{info.id} complete"
+            f" (새 filing {new_ingested}건 반영)"
+        )
+    else:
+        print("compute 생략 (새로 수집된 filing 없음)")
     return 0
 
 
