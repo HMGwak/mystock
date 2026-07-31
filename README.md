@@ -88,6 +88,19 @@ data/
 
 정정공시가 나와도 원본은 append-only로 쌓이고, 지표 계산 시에는 같은 보고서의 **최신 접수분**만 사용된다. 원본을 지우지 않으므로 계산식을 고쳐도 재수집 없이 `compute`만 다시 돌리면 된다.
 
+### 테이블 명명 규칙
+
+`mystock.db`의 모든 테이블은 데이터 레이어 접두어를 가진다(0002_layer_prefixes 마이그레이션으로 도입).
+
+| 접두어 | 레이어 | 테이블 |
+| --- | --- | --- |
+| `l1a_` | 원본 수집 | `l1a_raw_file`, `l1a_ingestion_run`, `l1a_normalization_run` |
+| `l1b_` | 정규화 팩트 | `l1b_corporation`, `l1b_corporation_profile`, `l1b_security`, `l1b_filing`, `l1b_report_period`, `l1b_account_value`, `l1b_market_observation` |
+| `l2_` | 파생(계산/스크리닝) | `l2_compute_run`, `l2_indicator_value`, `l2_screen_run`, `l2_screen_result` |
+| `meta_` | 부기(메타) | `meta_api_quota_day`, `meta_schema_migration` |
+
+`mapping.db`의 `canonical_metric`은 별도 파일의 명칭 레지스트리라 접두어를 붙이지 않는다.
+
 ### 지표 레이어: L2a vs L2b
 
 Layer 2 지표는 두 층으로 나뉜다(지표 정의의 `layer` 태그 + `canonical_metric.layer` 컬럼에 명시).

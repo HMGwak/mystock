@@ -1,13 +1,13 @@
 """Screening engine (plan todo 14).
 
-Reads Layer 2 ONLY: indicator_value rows from one complete compute_run.
+Reads Layer 2 ONLY: l2_indicator_value rows from one complete l2_compute_run.
 Never touches L1 tables. Flow:
 
-    pick compute_run (explicit id, else latest status='complete')
+    pick l2_compute_run (explicit id, else latest status='complete')
     -> load corporation-subject indicator values
     -> apply filters (status != 'ok' handled by each rule's missing policy)
     -> sum binary term scores
-    -> persist screen_run (canonical spec_json + spec_sha256) + screen_result
+    -> persist l2_screen_run (canonical spec_json + spec_sha256) + l2_screen_result
        (passed, rank among passed, score_text, details_json evidence)
 
 One transaction publishes the whole screen run - partial runs are never
@@ -49,7 +49,7 @@ def _iso(moment: datetime) -> str:
 
 
 class _IndicatorCell:
-    """One indicator_value row as the engine sees it."""
+    """One l2_indicator_value row as the engine sees it."""
 
     __slots__ = ("reason_code", "status", "value")
 
@@ -64,20 +64,20 @@ def _select_compute_run(conn: sqlite3.Connection, compute_run_id: int | None) ->
     run by id, so a superseded or failed run is never picked accidentally."""
     if compute_run_id is not None:
         row = conn.execute(
-            "SELECT status FROM compute_run WHERE id = ?", (compute_run_id,)
+            "SELECT status FROM l2_compute_run WHERE id = ?", (compute_run_id,)
         ).fetchone()
         if row is None:
-            raise ScreeningError(f"compute_run {compute_run_id} does not exist")
+            raise ScreeningError(f"l2_compute_run {compute_run_id} does not exist")
         if row[0] != "complete":
             raise ScreeningError(
-                f"compute_run {compute_run_id} is not complete (status={row[0]})"
+                f"l2_compute_run {compute_run_id} is not complete (status={row[0]})"
             )
         return compute_run_id
     row = conn.execute(
-        "SELECT id FROM compute_run WHERE status = 'complete' ORDER BY id DESC LIMIT 1"
+        "SELECT id FROM l2_compute_run WHERE status = 'complete' ORDER BY id DESC LIMIT 1"
     ).fetchone()
     if row is None:
-        raise ScreeningError("no complete compute_run; run compute first")
+        raise ScreeningError("no complete l2_compute_run; run compute first")
     return int(row[0])
 
 
@@ -86,7 +86,7 @@ def _load_values(
 ) -> dict[CorporationId, dict[str, _IndicatorCell]]:
     rows = conn.execute(
         "SELECT subject_id, indicator_code, status, value_text, reason_code"
-        " FROM indicator_value"
+        " FROM l2_indicator_value"
         " WHERE compute_run_id = ? AND subject_kind = 'corporation'",
         (compute_run_id,),
     ).fetchall()
@@ -103,8 +103,8 @@ def _load_values(
     security_rows = conn.execute(
         "SELECT s.corporation_id, s.stock_code, s.security_name,"
         " iv.indicator_code, iv.status, iv.value_text, iv.reason_code"
-        " FROM indicator_value iv"
-        " JOIN security s ON s.id = iv.subject_id"
+        " FROM l2_indicator_value iv"
+        " JOIN l1b_security s ON s.id = iv.subject_id"
         " WHERE iv.compute_run_id = ? AND iv.subject_kind = 'security'"
         " AND s.corporation_id IS NOT NULL"
         " ORDER BY s.corporation_id, s.stock_code, iv.indicator_code",
@@ -206,7 +206,7 @@ def run_screen(
     compute_run_id: int | None = None,
     now: Callable[[], datetime] = _utc_now,
 ) -> int:
-    """Screen all corporations in one compute run. Returns the screen_run id.
+    """Screen all corporations in one compute run. Returns the l2_screen_run id.
 
     The run and every result row commit in a single transaction. Ranking is
     deterministic: score descending, corporation_id ascending as tiebreak;
@@ -217,7 +217,7 @@ def run_screen(
 
     # Universe composition (todo 15): only corporations in the named universe
     # are screened; every excluded corporation present in this compute run
-    # gets a screen_result row with the recorded exclusion reasons.
+    # gets a l2_screen_result row with the recorded exclusion reasons.
     included: frozenset[CorporationId] | None = None
     exclusion_reasons: dict[CorporationId, list[dict]] = {}
     if spec.universe is not None:
@@ -251,13 +251,13 @@ def run_screen(
     created_at = _iso(now())
     with conn:
         cursor = conn.execute(
-            "INSERT INTO screen_run (compute_run_id, spec_name, spec_json, spec_sha256,"
+            "INSERT INTO l2_screen_run (compute_run_id, spec_name, spec_json, spec_sha256,"
             " created_at) VALUES (?, ?, ?, ?, ?)",
             (run_id, spec.name, canonical_json(spec), spec_sha256(spec), created_at),
         )
         screen_run_id = int(cursor.lastrowid)
         conn.executemany(
-            "INSERT INTO screen_result (screen_run_id, corporation_id, passed, rank,"
+            "INSERT INTO l2_screen_result (screen_run_id, corporation_id, passed, rank,"
             " score_text, details_json) VALUES (?, ?, ?, ?, ?, ?)",
             [
                 (
@@ -279,7 +279,7 @@ def run_screen(
 
 @dataclass(frozen=True)
 class ScreenRunInfo:
-    """One screen_run row as the CLI displays it."""
+    """One l2_screen_run row as the CLI displays it."""
 
     id: int
     compute_run_id: int
@@ -289,7 +289,7 @@ class ScreenRunInfo:
 
 @dataclass(frozen=True)
 class ScreenResultRow:
-    """One passed screen_result joined with display names."""
+    """One passed l2_screen_result joined with display names."""
 
     rank: int
     stock_code: str | None
@@ -298,10 +298,10 @@ class ScreenResultRow:
 
 
 def latest_screen_run(conn: sqlite3.Connection) -> ScreenRunInfo | None:
-    """The most recent screen_run; None when screen has never run."""
+    """The most recent l2_screen_run; None when screen has never run."""
     row = conn.execute(
         "SELECT id, compute_run_id, spec_name, created_at"
-        " FROM screen_run ORDER BY id DESC LIMIT 1"
+        " FROM l2_screen_run ORDER BY id DESC LIMIT 1"
     ).fetchone()
     if row is None:
         return None
@@ -317,11 +317,11 @@ def load_screen_results(
     """
     query = (
         "SELECT sr.rank,"
-        " (SELECT MIN(s.stock_code) FROM security s"
+        " (SELECT MIN(s.stock_code) FROM l1b_security s"
         "  WHERE s.corporation_id = sr.corporation_id) AS stock_code,"
         " c.corp_name, sr.score_text"
-        " FROM screen_result sr"
-        " JOIN corporation c ON c.id = sr.corporation_id"
+        " FROM l2_screen_result sr"
+        " JOIN l1b_corporation c ON c.id = sr.corporation_id"
         " WHERE sr.screen_run_id = ? AND sr.passed = 1"
         " ORDER BY sr.rank"
     )

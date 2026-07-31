@@ -15,7 +15,7 @@ Resolution priority (per plan todo 10):
 No fuzzy string matching: aliases are exact (after surrounding-whitespace
 strip). New spellings must be added explicitly and ACCOUNT_MAP_VERSION bumped.
 
-Sector: corporation_profile.industry_code is a KSIC code; divisions 64-66
+Sector: l1b_corporation_profile.industry_code is a KSIC code; divisions 64-66
 (finance/insurance) classify as ``financial``. v1 uses the same map for both
 sectors - a dedicated financial map set is a planned placeholder; the sector
 label drives not_applicable judgments downstream (todos 11/12/15).

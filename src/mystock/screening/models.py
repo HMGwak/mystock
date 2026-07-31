@@ -8,7 +8,7 @@ conditions). v1 score math is FROZEN:
     total      = sum(term_score)                           # max = sum(weights)
 
 linear/percentile transforms are v2 and deliberately not represented here.
-The canonical JSON + sha256 of a spec is persisted with every screen_run so
+The canonical JSON + sha256 of a spec is persisted with every l2_screen_run so
 any result can be traced back to the exact rules that produced it.
 """
 

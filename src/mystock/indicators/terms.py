@@ -16,7 +16,7 @@ selected observations lives here, exactly once:
   negative_denominator (valuation multiples deliberately map BOTH to missing
   - negative earnings/equity are legitimate economic states);
 - the status taxonomy (ok/missing/invalid_input/not_applicable) and stable
-  reason codes persisted in indicator_value.reason_code;
+  reason codes persisted in l2_indicator_value.reason_code;
 - IndicatorResult assembly with the provenance doctrine (evidence receipt
   ids, effective_date fallback chain).
 
@@ -56,7 +56,7 @@ IndicatorLayer = Literal["statements", "market"]
 LAYER_STATEMENTS: Final[IndicatorLayer] = "statements"
 LAYER_MARKET: Final[IndicatorLayer] = "market"
 
-# Stable reason codes persisted in indicator_value.reason_code.
+# Stable reason codes persisted in l2_indicator_value.reason_code.
 REASON_MISSING_METRIC: Final = "missing_metric"
 REASON_MISSING_PRIOR_PERIOD: Final = "missing_prior_period"
 REASON_ZERO_DENOMINATOR: Final = "zero_denominator"
@@ -509,7 +509,7 @@ class CashLevelDefinition:
 class ValuationDefinition:
     """Latest market cap / latest annual denominator - CURRENT point-in-time only.
 
-    Numerator: the latest market_observation marcap (points without a marcap,
+    Numerator: the latest l1b_market_observation marcap (points without a marcap,
     e.g. OHLCV-only rows, are skipped; close x shares back-computation is
     forbidden by plan todo 9). Historical valuation is never computed: no
     marcap history is guaranteed, so the numerator is always the LATEST marcap

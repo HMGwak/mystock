@@ -11,22 +11,22 @@ from mystock.storage.database import backup, connect
 from mystock.storage.migrations import MigrationError, migrate
 
 EXPECTED_TABLES = {
-    "schema_migration",
-    "api_quota_day",
-    "ingestion_run",
-    "raw_file",
-    "normalization_run",
-    "corporation",
-    "corporation_profile",
-    "security",
-    "filing",
-    "report_period",
-    "account_value",
-    "market_observation",
-    "compute_run",
-    "indicator_value",
-    "screen_run",
-    "screen_result",
+    "meta_schema_migration",
+    "meta_api_quota_day",
+    "l1a_ingestion_run",
+    "l1a_raw_file",
+    "l1a_normalization_run",
+    "l1b_corporation",
+    "l1b_corporation_profile",
+    "l1b_security",
+    "l1b_filing",
+    "l1b_report_period",
+    "l1b_account_value",
+    "l1b_market_observation",
+    "l2_compute_run",
+    "l2_indicator_value",
+    "l2_screen_run",
+    "l2_screen_result",
 }
 
 
@@ -40,11 +40,11 @@ def table_names(conn: sqlite3.Connection) -> set[str]:
 
 def insert_raw_file(conn: sqlite3.Connection) -> int:
     conn.execute(
-        "INSERT INTO ingestion_run (id, source, kind, started_at)"
+        "INSERT INTO l1a_ingestion_run (id, source, kind, started_at)"
         " VALUES (1, 'dart', 'financials', '2026-07-30T00:00:00.000Z')"
     )
     conn.execute(
-        "INSERT INTO raw_file ("
+        "INSERT INTO l1a_raw_file ("
         " id, ingestion_run_id, source, endpoint, request_fingerprint,"
         " revision_token, request_json, requested_at, received_at, http_status,"
         " vendor_status, vendor_message, storage_codec, file_path, payload_sha256"
@@ -63,16 +63,19 @@ def test_fresh_db_migrates_fully(tmp_path: Path) -> None:
     conn = connect(tmp_path / "db" / "mystock.db")
     applied = migrate(conn)
 
-    assert [f.path.name for f in applied] == ["0001_initial.sql"]
+    assert [f.path.name for f in applied] == ["0001_initial.sql", "0002_layer_prefixes.sql"]
     assert table_names(conn) == EXPECTED_TABLES
     assert len(EXPECTED_TABLES) == 16
 
-    # schema_migration recorded the file's sha256
-    rows = conn.execute("SELECT version, name, sha256 FROM schema_migration").fetchall()
-    assert len(rows) == 1
+    # meta_schema_migration recorded each file's sha256
+    rows = conn.execute("SELECT version, name, sha256 FROM meta_schema_migration").fetchall()
+    assert len(rows) == 2
     assert rows[0][0] == "0001"
     assert rows[0][1] == "initial"
     assert rows[0][2] == migrations.discover()[0].sha256
+    assert rows[1][0] == "0002"
+    assert rows[1][1] == "layer_prefixes"
+    assert rows[1][2] == migrations.discover()[1].sha256
 
     # pragmas as required
     assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
@@ -88,8 +91,8 @@ def test_rerun_is_noop(tmp_path: Path) -> None:
 
     second = migrate(conn)
     assert second == []
-    # still exactly one recorded migration, and no backup copies were made
-    assert conn.execute("SELECT COUNT(*) FROM schema_migration").fetchone()[0] == 1
+    # still exactly two recorded migrations, and no backup copies were made
+    assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 2
     assert list(db_path.parent.glob("*.backup-*")) == []
     assert table_names(conn) == EXPECTED_TABLES
     conn.close()
@@ -119,17 +122,44 @@ def test_pending_migration_applies_and_backs_up(tmp_path: Path) -> None:
     conn = connect(db_path)
     migrate(conn, migrations_dir=dir_copy)
 
-    (dir_copy / "0002_second.sql").write_text(
+    (dir_copy / "0003_second.sql").write_text(
         "CREATE TABLE second_probe (id INTEGER PRIMARY KEY) STRICT;\n", encoding="utf-8"
     )
     applied = migrate(conn, migrations_dir=dir_copy)
 
-    assert [f.path.name for f in applied] == ["0002_second.sql"]
+    assert [f.path.name for f in applied] == ["0003_second.sql"]
     assert "second_probe" in table_names(conn)
-    assert conn.execute("SELECT COUNT(*) FROM schema_migration").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 3
     # an existing non-empty DB was backed up before applying the pending file
     backups = list(db_path.parent.glob("*.backup-*"))
     assert len(backups) == 1
+    conn.close()
+
+
+def test_bookkeeping_table_renamed_by_0002(tmp_path: Path) -> None:
+    """A DB that applied 0001 (schema_migration) records 0002 in meta_schema_migration."""
+    dir_copy = tmp_path / "migrations"
+    shutil.copytree(migrations.MIGRATIONS_DIR, dir_copy)
+    layer_prefixes = (dir_copy / "0002_layer_prefixes.sql").read_bytes()
+    (dir_copy / "0002_layer_prefixes.sql").unlink()
+
+    conn = connect(tmp_path / "db" / "mystock.db")
+    migrate(conn, migrations_dir=dir_copy)
+    # pre-0002 state: bookkeeping lives under the old name, tables unprefixed
+    assert conn.execute("SELECT COUNT(*) FROM schema_migration").fetchone()[0] == 1
+    assert "raw_file" in table_names(conn)
+
+    (dir_copy / "0002_layer_prefixes.sql").write_bytes(layer_prefixes)
+    applied = migrate(conn, migrations_dir=dir_copy)
+
+    assert [f.path.name for f in applied] == ["0002_layer_prefixes.sql"]
+    assert table_names(conn) == EXPECTED_TABLES
+    # both rows now live under the new bookkeeping name; old name is gone
+    versions = [
+        row[0] for row in conn.execute("SELECT version FROM meta_schema_migration ORDER BY version")
+    ]
+    assert versions == ["0001", "0002"]
+    assert "schema_migration" not in table_names(conn)
     conn.close()
 
 
@@ -139,11 +169,11 @@ def test_raw_file_update_and_delete_blocked(tmp_path: Path) -> None:
     raw_id = insert_raw_file(conn)
 
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
-        conn.execute("UPDATE raw_file SET http_status = 500 WHERE id = ?", (raw_id,))
+        conn.execute("UPDATE l1a_raw_file SET http_status = 500 WHERE id = ?", (raw_id,))
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
-        conn.execute("DELETE FROM raw_file WHERE id = ?", (raw_id,))
+        conn.execute("DELETE FROM l1a_raw_file WHERE id = ?", (raw_id,))
     # row untouched
-    assert conn.execute("SELECT http_status FROM raw_file WHERE id = 1").fetchone()[0] == 200
+    assert conn.execute("SELECT http_status FROM l1a_raw_file WHERE id = 1").fetchone()[0] == 200
     conn.close()
 
 

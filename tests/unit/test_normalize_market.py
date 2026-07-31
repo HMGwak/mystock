@@ -86,7 +86,7 @@ def load_ohlcv_records() -> list[dict[str, str | None]]:
 
 
 def make_raw_file(conn, tmp_path: Path, fingerprint: str, name: str = "raw.csv.gz") -> int:
-    """Register a market raw_file row (with a real gzip file) via the adapter path."""
+    """Register a market l1a_raw_file row (with a real gzip file) via the adapter path."""
     fetch = MarketFetch(
         endpoint="fdr.StockListing(KRX-MARCAP)",
         request_fingerprint=fingerprint,
@@ -102,11 +102,11 @@ def make_raw_file(conn, tmp_path: Path, fingerprint: str, name: str = "raw.csv.g
 def seed_security(conn, code: str, *, name: str | None = None, market: str = "KOSPI") -> int:
     """Insert a corporation-linked security (as the DART corplist ingest would)."""
     cursor = conn.execute(
-        "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+        "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
         ("9" + code + "0", name or code, T0),
     )
     cursor = conn.execute(
-        "INSERT INTO security (corporation_id, stock_code, security_name, market, created_at)"
+        "INSERT INTO l1b_security (corporation_id, stock_code, security_name, market, created_at)"
         " VALUES (?, ?, ?, ?, ?)",
         (cursor.lastrowid, code, name or code, market, T0),
     )
@@ -131,7 +131,7 @@ def snapshot_record(code: str, **overrides) -> dict[str, str | None]:
 def observations(conn, security_id: int) -> list[tuple]:
     return conn.execute(
         "SELECT security_id, trade_date, close_text, market_cap_text, listed_shares_text,"
-        " currency, observed_at FROM market_observation WHERE security_id = ? ORDER BY id",
+        " currency, observed_at FROM l1b_market_observation WHERE security_id = ? ORDER BY id",
         (security_id,),
     ).fetchall()
 
@@ -139,7 +139,7 @@ def observations(conn, security_id: int) -> list[tuple]:
 def security_row(conn, code: str) -> tuple:
     return conn.execute(
         "SELECT corporation_id, stock_code, security_name, market, listed_shares_text"
-        " FROM security WHERE stock_code = ?",
+        " FROM l1b_security WHERE stock_code = ?",
         (code,),
     ).fetchone()
 
@@ -158,7 +158,7 @@ def test_snapshot_fixture_rows_and_values(db_conn, tmp_path: Path) -> None:
     assert result.inserted_rows == 5
     assert result.skipped is False
     assert result.new_security_codes == ()
-    assert db_conn.execute("SELECT COUNT(*) FROM market_observation").fetchone()[0] == 5
+    assert db_conn.execute("SELECT COUNT(*) FROM l1b_market_observation").fetchone()[0] == 5
 
     samsung = observations(db_conn, ids["005930"])
     assert len(samsung) == 1
@@ -189,7 +189,7 @@ def test_normalization_run_written_with_detail(db_conn, tmp_path: Path) -> None:
 
     run = db_conn.execute(
         "SELECT id, raw_file_id, normalizer_version, outcome, detail_json,"
-        " started_at, finished_at FROM normalization_run"
+        " started_at, finished_at FROM l1a_normalization_run"
     ).fetchone()
     assert run[0] == result.run_id
     assert run[1:4] == (raw_id, NORMALIZER_VERSION, "data")
@@ -207,8 +207,8 @@ def test_empty_records_outcome_no_data(db_conn, tmp_path: Path) -> None:
 
     assert result.outcome == "no_data"
     assert result.inserted_rows == 0
-    assert db_conn.execute("SELECT COUNT(*) FROM market_observation").fetchone()[0] == 0
-    outcome = db_conn.execute("SELECT outcome FROM normalization_run").fetchone()[0]
+    assert db_conn.execute("SELECT COUNT(*) FROM l1b_market_observation").fetchone()[0] == 0
+    outcome = db_conn.execute("SELECT outcome FROM l1a_normalization_run").fetchone()[0]
     assert outcome == "no_data"
 
 
@@ -223,7 +223,7 @@ def test_missing_values_stay_null_never_zero(db_conn, tmp_path: Path) -> None:
 
     assert result.inserted_rows == 2
     for row in db_conn.execute(
-        "SELECT close_text, market_cap_text, listed_shares_text FROM market_observation"
+        "SELECT close_text, market_cap_text, listed_shares_text FROM l1b_market_observation"
     ):
         assert row[1] is None  # missing marcap -> NULL
         assert row[0] is not None and row[0] != "0"  # present close intact
@@ -255,7 +255,7 @@ def test_malformed_values_flagged_never_stored(db_conn, tmp_path: Path) -> None:
     assert "missing_code" in result.flags
     assert "empty_row:000660" in result.flags
     # skipped rows left no observations behind
-    assert db_conn.execute("SELECT COUNT(*) FROM market_observation").fetchone()[0] == 1
+    assert db_conn.execute("SELECT COUNT(*) FROM l1b_market_observation").fetchone()[0] == 1
 
 
 def test_duplicate_rows_within_one_file_first_wins(db_conn, tmp_path: Path) -> None:
@@ -292,7 +292,9 @@ def test_unknown_stock_code_creates_unlinked_security_and_logs(
     assert sec[2:] == ("신규상장", "KOSDAQ", "1000")  # name/market from snapshot, shares refreshed
     assert any("999999" in message for message in caplog.messages)  # flag log emitted
     # observation points at the newly created security
-    new_id = db_conn.execute("SELECT id FROM security WHERE stock_code = '999999'").fetchone()[0]
+    new_id = db_conn.execute("SELECT id FROM l1b_security WHERE stock_code = '999999'").fetchone()[
+        0
+    ]
     assert len(observations(db_conn, new_id)) == 1
 
 
@@ -340,7 +342,7 @@ def test_ohlcv_bad_date_skipped(db_conn, tmp_path: Path) -> None:
 
     assert result.inserted_rows == 1
     assert sum(flag.startswith("bad_date:005930") for flag in result.flags) == 2
-    rows = observations(db_conn, db_conn.execute("SELECT id FROM security").fetchone()[0])
+    rows = observations(db_conn, db_conn.execute("SELECT id FROM l1b_security").fetchone()[0])
     assert rows[0][1:3] == ("2026-07-01", "314500")
 
 
@@ -390,9 +392,9 @@ def test_renormalize_same_raw_file_is_deterministic_noop(db_conn, tmp_path: Path
     assert second.outcome == first.outcome == "data"
     assert second.inserted_rows == first.inserted_rows == 5
     # nothing was written again
-    assert db_conn.execute("SELECT COUNT(*) FROM market_observation").fetchone()[0] == 5
-    assert db_conn.execute("SELECT COUNT(*) FROM normalization_run").fetchone()[0] == 1
-    observed_ats = {r[0] for r in db_conn.execute("SELECT observed_at FROM market_observation")}
+    assert db_conn.execute("SELECT COUNT(*) FROM l1b_market_observation").fetchone()[0] == 5
+    assert db_conn.execute("SELECT COUNT(*) FROM l1a_normalization_run").fetchone()[0] == 1
+    observed_ats = {r[0] for r in db_conn.execute("SELECT observed_at FROM l1b_market_observation")}
     assert observed_ats == {T0}
 
 
@@ -431,8 +433,8 @@ def test_security_shares_never_regress_on_out_of_order_ingest(db_conn, tmp_path:
     )
 
     assert security_row(db_conn, "005930")[4] == "5000"
-    # history is preserved in market_observation regardless
-    sid = db_conn.execute("SELECT id FROM security WHERE stock_code = '005930'").fetchone()[0]
+    # history is preserved in l1b_market_observation regardless
+    sid = db_conn.execute("SELECT id FROM l1b_security WHERE stock_code = '005930'").fetchone()[0]
     assert {r[1] for r in observations(db_conn, sid)} == {"2026-07-01", "2026-07-29"}
 
 
@@ -457,7 +459,7 @@ def test_newer_snapshot_missing_shares_keeps_older_state(db_conn, tmp_path: Path
 def test_unexpected_failure_records_error_run_and_raises(db_conn, tmp_path: Path) -> None:
     seed_security(db_conn, "005930")
     raw_id = make_raw_file(db_conn, tmp_path, "marcap:2026-07-29")
-    db_conn.execute("DROP TABLE market_observation")  # force a mid-load failure
+    db_conn.execute("DROP TABLE l1b_market_observation")  # force a mid-load failure
     db_conn.commit()
 
     with pytest.raises(sqlite3.OperationalError):
@@ -466,7 +468,7 @@ def test_unexpected_failure_records_error_run_and_raises(db_conn, tmp_path: Path
         )
 
     run = db_conn.execute(
-        "SELECT outcome, detail_json FROM normalization_run WHERE raw_file_id = ?", (raw_id,)
+        "SELECT outcome, detail_json FROM l1a_normalization_run WHERE raw_file_id = ?", (raw_id,)
     ).fetchone()
     assert run[0] == "error"
     assert "OperationalError" in json.loads(run[1])["error"]
@@ -476,4 +478,4 @@ def test_unexpected_failure_records_error_run_and_raises(db_conn, tmp_path: Path
         db_conn, raw_id, SNAPSHOT_DATE, [snapshot_record("005930")], clock=Clock()
     )
     assert rerun.skipped is True and rerun.outcome == "error"
-    assert db_conn.execute("SELECT COUNT(*) FROM normalization_run").fetchone()[0] == 1
+    assert db_conn.execute("SELECT COUNT(*) FROM l1a_normalization_run").fetchone()[0] == 1

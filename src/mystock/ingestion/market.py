@@ -10,7 +10,7 @@ Decimal-ready text values (NaN/empty cells become None, never zero).
 
 Raw preservation: each fetch's DataFrame is serialized to CSV (utf-8), the
 pre-gzip bytes are sha256-hashed, the gzip file is written under
-``data/l1_raw/market/``, and a ``raw_file`` row (source='market',
+``data/l1_raw/market/``, and a ``l1a_raw_file`` row (source='market',
 storage_codec='gzip') is registered in the same flow. The file is written
 first; if the DB insert fails the file is removed so disk and DB stay
 consistent.
@@ -234,7 +234,7 @@ def persist_fetch(
     kind: str,
     data_root: Path | None = None,
 ) -> RawFileId:
-    """Write the gzip raw file and register ingestion_run + raw_file rows.
+    """Write the gzip raw file and register l1a_ingestion_run + l1a_raw_file rows.
 
     File first, then one DB transaction; if the transaction fails the file is
     removed so no unregistered raw bytes are left behind. payload_sha256 is
@@ -247,13 +247,13 @@ def persist_fetch(
     try:
         with conn:
             cursor = conn.execute(
-                "INSERT INTO ingestion_run (source, kind, started_at, finished_at, outcome)"
+                "INSERT INTO l1a_ingestion_run (source, kind, started_at, finished_at, outcome)"
                 " VALUES ('market', ?, ?, ?, 'complete')",
                 (kind, fetch.requested_at, fetch.received_at),
             )
             run_id = cursor.lastrowid
             cursor = conn.execute(
-                "INSERT INTO raw_file ("
+                "INSERT INTO l1a_raw_file ("
                 " ingestion_run_id, source, endpoint, request_fingerprint,"
                 " revision_token, request_json, requested_at, received_at, http_status,"
                 " vendor_status, vendor_message, storage_codec, file_path, payload_sha256"

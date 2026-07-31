@@ -54,7 +54,7 @@ def seeded_conn(tmp_path: Path):
 
 def _run_rows(conn: sqlite3.Connection, run_id: int) -> list[tuple]:
     return conn.execute(
-        "SELECT subject_kind, indicator_code FROM indicator_value"
+        "SELECT subject_kind, indicator_code FROM l2_indicator_value"
         " WHERE compute_run_id = ?",
         (run_id,),
     ).fetchall()
@@ -62,14 +62,14 @@ def _run_rows(conn: sqlite3.Connection, run_id: int) -> list[tuple]:
 
 def _policy(conn: sqlite3.Connection, run_id: int) -> dict:
     (text,) = conn.execute(
-        "SELECT selection_policy_json FROM compute_run WHERE id = ?", (run_id,)
+        "SELECT selection_policy_json FROM l2_compute_run WHERE id = ?", (run_id,)
     ).fetchone()
     return json.loads(text)
 
 
 def _status(conn: sqlite3.Connection, run_id: int) -> str:
     (status,) = conn.execute(
-        "SELECT status FROM compute_run WHERE id = ?", (run_id,)
+        "SELECT status FROM l2_compute_run WHERE id = ?", (run_id,)
     ).fetchone()
     return status
 
@@ -99,7 +99,7 @@ def test_compute_layer_statements_publishes_corporation_rows_only(seeded_conn) -
     # ZERO security-subject rows; every row is corporation-subject, L2a code.
     assert {kind for kind, _ in rows} == {"corporation"}
     assert {code for _, code in rows} <= STATEMENT_CODES
-    corporations = {row[0] for row in conn.execute("SELECT id FROM corporation")}
+    corporations = {row[0] for row in conn.execute("SELECT id FROM l1b_corporation")}
     assert len(rows) == FUNDAMENTAL_COUNT * len(corporations)
     assert ids["security"] is not None  # a linked security exists and is unused
     assert _policy(conn, int(run_id))["layer"] == "statements"
@@ -133,7 +133,7 @@ def test_screen_on_statements_run_reports_market_terms_missing(seeded_conn) -> N
         conn, SCORECARDS["default_balanced"], compute_run_id=int(run_id)
     )
     rows = conn.execute(
-        "SELECT corporation_id, details_json FROM screen_result WHERE screen_run_id = ?",
+        "SELECT corporation_id, details_json FROM l2_screen_result WHERE screen_run_id = ?",
         (screen_run_id,),
     ).fetchall()
     assert rows  # screened, no crash

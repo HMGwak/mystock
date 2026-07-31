@@ -121,17 +121,17 @@ def _seed_universe(conn: sqlite3.Connection) -> None:
         for index, corp_code in enumerate(TARGET_CORPS, start=1):
             corp_class = "Y" if index % 2 == 1 else "K"
             cursor = conn.execute(
-                "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+                "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
                 (corp_code, f"대상기업{index}", now),
             )
             corporation_id = cursor.lastrowid
             conn.execute(
-                "INSERT INTO security (corporation_id, stock_code, security_name, created_at)"
+                "INSERT INTO l1b_security (corporation_id, stock_code, security_name, created_at)"
                 " VALUES (?, ?, ?, ?)",
                 (corporation_id, f"{index:06d}", f"대상기업{index}", now),
             )
             conn.execute(
-                "INSERT INTO corporation_profile ("
+                "INSERT INTO l1b_corporation_profile ("
                 " corporation_id, corp_class, industry_code, fiscal_month, updated_at"
                 " ) VALUES (?, ?, ?, ?, ?)",
                 (corporation_id, corp_class, "26111", 12, now),
@@ -142,19 +142,20 @@ def _seed_universe(conn: sqlite3.Connection) -> None:
             zip(CONTROL_CORPS, ("konex", "no_security", "no_profile"), strict=True), start=1
         ):
             cursor = conn.execute(
-                "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+                "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
                 (corp_code, f"제외기업-{kind}", now),
             )
             corporation_id = cursor.lastrowid
             if kind != "no_security":
                 conn.execute(
-                    "INSERT INTO security (corporation_id, stock_code, security_name, created_at)"
+                    "INSERT INTO l1b_security"
+                    " (corporation_id, stock_code, security_name, created_at)"
                     " VALUES (?, ?, ?, ?)",
                     (corporation_id, f"9000{index:02d}", f"제외기업-{kind}", now),
                 )
             if kind != "no_profile":
                 conn.execute(
-                    "INSERT INTO corporation_profile (corporation_id, corp_class, updated_at)"
+                    "INSERT INTO l1b_corporation_profile (corporation_id, corp_class, updated_at)"
                     " VALUES (?, ?, ?)",
                     (corporation_id, "N" if kind == "konex" else "Y", now),
                 )
@@ -213,7 +214,7 @@ def test_bootstrap_completes_full_cartesian_and_rerun_is_noop(
     assert result.failures == 0 and result.remaining == 0
     assert not result.quota_exhausted and not result.aborted
     assert db_conn.execute(
-        "SELECT kind, outcome FROM ingestion_run WHERE id = ?", (result.run_id,)
+        "SELECT kind, outcome FROM l1a_ingestion_run WHERE id = ?", (result.run_id,)
     ).fetchone() == ("bootstrap", "complete")
 
     # Every slot requested exactly once, CFS only, fnlttSinglAcntAll only
@@ -225,8 +226,8 @@ def test_bootstrap_completes_full_cartesian_and_rerun_is_noop(
 
     # Full coverage: one filing per (corp, year, reprt) slot.
     rows = db_conn.execute(
-        "SELECT c.corp_code, f.business_year, f.report_code FROM filing f"
-        " JOIN corporation c ON c.id = f.corporation_id"
+        "SELECT c.corp_code, f.business_year, f.report_code FROM l1b_filing f"
+        " JOIN l1b_corporation c ON c.id = f.corporation_id"
     ).fetchall()
     assert set(rows) == {
         (corp, str(year), reprt)
@@ -234,9 +235,9 @@ def test_bootstrap_completes_full_cartesian_and_rerun_is_noop(
         for year in YEARS
         for reprt in REPRT_CODES
     }
-    assert db_conn.execute("SELECT COUNT(*) FROM raw_file").fetchone()[0] == SLOT_COUNT
+    assert db_conn.execute("SELECT COUNT(*) FROM l1a_raw_file").fetchone()[0] == SLOT_COUNT
     assert db_conn.execute(
-        "SELECT COUNT(*) FROM normalization_run WHERE outcome = 'data'"
+        "SELECT COUNT(*) FROM l1a_normalization_run WHERE outcome = 'data'"
     ).fetchone()[0] == SLOT_COUNT
     assert any(line.startswith("bootstrap complete") for line in progress)
 
@@ -257,9 +258,9 @@ def test_crash_mid_run_resumes_with_zero_duplicate_calls(
         _run_bootstrap(db_conn, tmp_path, router)
 
     assert len(router.requests) == 13
-    assert db_conn.execute("SELECT COUNT(*) FROM raw_file").fetchone()[0] == 12
+    assert db_conn.execute("SELECT COUNT(*) FROM l1a_raw_file").fetchone()[0] == 12
     assert db_conn.execute(
-        "SELECT outcome FROM ingestion_run WHERE kind = 'bootstrap'"
+        "SELECT outcome FROM l1a_ingestion_run WHERE kind = 'bootstrap'"
     ).fetchone() == ("failed",)
 
     resumed = _run_bootstrap(db_conn, tmp_path, router)
@@ -275,7 +276,7 @@ def test_crash_mid_run_resumes_with_zero_duplicate_calls(
     assert len(counts) == SLOT_COUNT
     assert counts[crashed_slot] == 2
     assert all(count == 1 for slot, count in counts.items() if slot != crashed_slot)
-    assert db_conn.execute("SELECT COUNT(*) FROM filing").fetchone()[0] == SLOT_COUNT
+    assert db_conn.execute("SELECT COUNT(*) FROM l1b_filing").fetchone()[0] == SLOT_COUNT
 
 
 def test_quota_exhaustion_stops_cleanly_and_next_day_resume_finishes(
@@ -290,7 +291,7 @@ def test_quota_exhaustion_stops_cleanly_and_next_day_resume_finishes(
     assert result.completed == 10 and result.fetched == 10
     assert result.remaining == SLOT_COUNT - 10
     assert db_conn.execute(
-        "SELECT outcome FROM ingestion_run WHERE id = ?", (result.run_id,)
+        "SELECT outcome FROM l1a_ingestion_run WHERE id = ?", (result.run_id,)
     ).fetchone() == ("quota_exhausted",)
     # Terminal output says "paused" with an ETA - never a misleading success.
     assert any(
@@ -308,7 +309,7 @@ def test_quota_exhaustion_stops_cleanly_and_next_day_resume_finishes(
     assert resumed.remaining == 0
     # Daily budgets persisted per KST date: spreading over days is visible.
     assert db_conn.execute(
-        "SELECT quota_date, reserved_calls FROM api_quota_day ORDER BY quota_date"
+        "SELECT quota_date, reserved_calls FROM meta_api_quota_day ORDER BY quota_date"
     ).fetchall() == [(FIXED_DAY.isoformat(), 10), (next_day.isoformat(), SLOT_COUNT - 10)]
     counts = Counter(_slot_tuples(router))
     assert len(counts) == SLOT_COUNT
@@ -330,12 +331,12 @@ def test_individual_failures_are_recorded_and_resume_collects_failed_slots(
     assert not result.aborted  # 8 consecutive failures < 10: the loop continued
     assert result.remaining == failed_slots
     assert result.failure_samples and failed_corp in result.failure_samples[0]
-    # Each failed slot has its own failed ingestion_run record.
+    # Each failed slot has its own failed l1a_ingestion_run record.
     assert db_conn.execute(
-        "SELECT COUNT(*) FROM ingestion_run WHERE kind = 'financials' AND outcome = 'failed'"
+        "SELECT COUNT(*) FROM l1a_ingestion_run WHERE kind = 'financials' AND outcome = 'failed'"
     ).fetchone()[0] == failed_slots
     assert db_conn.execute(
-        "SELECT outcome FROM ingestion_run WHERE id = ?", (result.run_id,)
+        "SELECT outcome FROM l1a_ingestion_run WHERE id = ?", (result.run_id,)
     ).fetchone() == ("complete",)
 
     router.fail_corp_codes.clear()
@@ -350,7 +351,7 @@ def test_individual_failures_are_recorded_and_resume_collects_failed_slots(
     assert len(counts) == SLOT_COUNT
     for slot, count in counts.items():
         assert count == (4 if slot[0] == failed_corp else 1), (slot, count)
-    assert db_conn.execute("SELECT COUNT(*) FROM filing").fetchone()[0] == SLOT_COUNT
+    assert db_conn.execute("SELECT COUNT(*) FROM l1b_filing").fetchone()[0] == SLOT_COUNT
 
 
 def test_ten_consecutive_failures_abort_the_run(
@@ -368,7 +369,7 @@ def test_ten_consecutive_failures_abort_the_run(
     # 10 slots x 3 transport attempts; no 11th slot was attempted.
     assert len(router.requests) == 30
     assert db_conn.execute(
-        "SELECT outcome FROM ingestion_run WHERE id = ?", (result.run_id,)
+        "SELECT outcome FROM l1a_ingestion_run WHERE id = ?", (result.run_id,)
     ).fetchone() == ("failed",)
     assert any(line.startswith("bootstrap aborted") for line in progress)
 
@@ -387,7 +388,7 @@ def test_quota_hit_mid_ofs_fallback_resumes_without_duplicate_cfs_call(
 
     assert result.quota_exhausted
     assert result.completed == 16
-    assert db_conn.execute("SELECT COUNT(*) FROM raw_file").fetchone()[0] == 17
+    assert db_conn.execute("SELECT COUNT(*) FROM l1a_raw_file").fetchone()[0] == 17
 
     next_day = FIXED_DAY + timedelta(days=1)
     resumed = _run_bootstrap(db_conn, tmp_path, router, budget=100, today=next_day)
@@ -402,8 +403,8 @@ def test_quota_hit_mid_ofs_fallback_resumes_without_duplicate_cfs_call(
     assert all(count == 1 for count in counts.values())
     assert (*fallback_slot, "OFS") in counts
     assert db_conn.execute(
-        "SELECT f.statement_scope FROM filing f"
-        " JOIN corporation c ON c.id = f.corporation_id"
+        "SELECT f.statement_scope FROM l1b_filing f"
+        " JOIN l1b_corporation c ON c.id = f.corporation_id"
         " WHERE c.corp_code = ? AND f.business_year = ? AND f.report_code = ?",
         fallback_slot,
     ).fetchone() == ("OFS",)

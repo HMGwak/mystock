@@ -61,7 +61,7 @@ def _settings(tmp_path: Path) -> Settings:
 
 def _seed_corporation(conn: sqlite3.Connection) -> None:
     conn.execute(
-        "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+        "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
         (CORP_CODE, "테스트기업", "2026-07-30T00:00:00.000Z"),
     )
     conn.commit()
@@ -121,15 +121,15 @@ def test_cfs_013_falls_back_to_ofs_and_never_mixes_scope(
     assert result.fetched == 2
     assert [request.url.params["fs_div"] for request in router.requests] == ["CFS", "OFS"]
     assert db_conn.execute(
-        "SELECT statement_scope FROM filing WHERE id = ?", (result.filing_id,)
+        "SELECT statement_scope FROM l1b_filing WHERE id = ?", (result.filing_id,)
     ).fetchone()[0] == "OFS"
     assert db_conn.execute(
-        "SELECT DISTINCT statement_scope FROM account_value"
+        "SELECT DISTINCT statement_scope FROM l1b_account_value"
     ).fetchall() == [("OFS",)]
-    assert db_conn.execute("SELECT COUNT(*) FROM account_value").fetchone()[0] == 45
+    assert db_conn.execute("SELECT COUNT(*) FROM l1b_account_value").fetchone()[0] == 45
     assert db_conn.execute(
-        "SELECT r.vendor_status, n.outcome FROM raw_file r"
-        " JOIN normalization_run n ON n.raw_file_id = r.id ORDER BY r.id"
+        "SELECT r.vendor_status, n.outcome FROM l1a_raw_file r"
+        " JOIN l1a_normalization_run n ON n.raw_file_id = r.id ORDER BY r.id"
     ).fetchall() == [("013", "no_data"), ("000", "data")]
 
 
@@ -144,13 +144,13 @@ def test_cfs_and_ofs_013_is_no_data_not_exception(
     assert result.scope is None
     assert result.filing_id is None
     assert result.fetched == 2
-    assert db_conn.execute("SELECT COUNT(*) FROM filing").fetchone()[0] == 0
+    assert db_conn.execute("SELECT COUNT(*) FROM l1b_filing").fetchone()[0] == 0
     assert db_conn.execute(
-        "SELECT outcome FROM normalization_run ORDER BY raw_file_id"
+        "SELECT outcome FROM l1a_normalization_run ORDER BY raw_file_id"
     ).fetchall() == [("no_data",), ("no_data",)]
     # Both absent scopes belong to the discovered cache generation.
     assert db_conn.execute(
-        "SELECT DISTINCT revision_token FROM raw_file"
+        "SELECT DISTINCT revision_token FROM l1a_raw_file"
     ).fetchall() == [("20250000000001",)]
 
 
@@ -163,7 +163,13 @@ def test_cache_hit_uses_revision_token_without_network_or_duplicate_rows(
     first = _ingest(db_conn, tmp_path, router, revision_token=token)
     counts_after_first = {
         table: db_conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-        for table in ("raw_file", "normalization_run", "filing", "report_period", "account_value")
+        for table in (
+            "l1a_raw_file",
+            "l1a_normalization_run",
+            "l1b_filing",
+            "l1b_report_period",
+            "l1b_account_value",
+        )
     }
     second = _ingest(db_conn, tmp_path, router, revision_token=token)
 
@@ -176,7 +182,7 @@ def test_cache_hit_uses_revision_token_without_network_or_duplicate_rows(
         for table in counts_after_first
     } == counts_after_first
     assert db_conn.execute(
-        "SELECT revision_token FROM raw_file"
+        "SELECT revision_token FROM l1a_raw_file"
     ).fetchone()[0] == token
 
 
@@ -190,9 +196,9 @@ def test_normalization_failure_records_error_and_keeps_raw(
         _ingest(db_conn, tmp_path, router)
 
     file_path, outcome = db_conn.execute(
-        "SELECT r.file_path, n.outcome FROM raw_file r"
-        " JOIN normalization_run n ON n.raw_file_id = r.id"
+        "SELECT r.file_path, n.outcome FROM l1a_raw_file r"
+        " JOIN l1a_normalization_run n ON n.raw_file_id = r.id"
     ).fetchone()
     assert outcome == "error"
     assert Path(file_path).exists()
-    assert db_conn.execute("SELECT COUNT(*) FROM filing").fetchone()[0] == 0
+    assert db_conn.execute("SELECT COUNT(*) FROM l1b_filing").fetchone()[0] == 0

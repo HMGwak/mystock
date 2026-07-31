@@ -7,8 +7,8 @@ corporation with a filing but NO profile/security (malformed-input probe).
 
 Scenarios:
 - happy path: run publishes complete + expected indicator rows/values
-- rerun over identical L1 state -> NEW compute_run, same input_fingerprint
-- exception injected mid-compute -> run failed, ZERO indicator_value rows
+- rerun over identical L1 state -> NEW l2_compute_run, same input_fingerprint
+- exception injected mid-compute -> run failed, ZERO l2_indicator_value rows
 - point-in-time: an amendment accepted AFTER available_as_of is invisible;
   the same amendment accepted before as_of replaces the original (stale-state
   probe in both directions)
@@ -63,7 +63,7 @@ def _add_filing(
     is_amendment: int = 0,
 ) -> int:
     cursor = conn.execute(
-        "INSERT INTO filing (corporation_id, receipt_no, business_year, report_code,"
+        "INSERT INTO l1b_filing (corporation_id, receipt_no, business_year, report_code,"
         " statement_scope, accepted_at, is_amendment, created_at)"
         " VALUES (?, ?, ?, '11011', 'CFS', ?, ?, ?)",
         (corp_id, receipt_no, year, accepted_at, is_amendment, created_at),
@@ -86,7 +86,7 @@ def _add_period(
             datetime.strptime(end, "%Y-%m-%d") - datetime.strptime(start, "%Y-%m-%d")
         ).days
     cursor = conn.execute(
-        "INSERT INTO report_period (filing_id, statement_kind, source_column,"
+        "INSERT INTO l1b_report_period (filing_id, statement_kind, source_column,"
         " period_role, value_semantics, period_start, period_end, duration_days)"
         " VALUES (?, ?, 'thstrm_amount', ?, ?, ?, ?, ?)",
         (filing_id, statement, role, semantics, start, end, duration),
@@ -100,7 +100,7 @@ def _add_values(
     """values: (source_account_id, account_name, amount)."""
     for ordinal, (account_id, name, amount) in enumerate(values):
         conn.execute(
-            "INSERT INTO account_value (report_period_id, row_ordinal, statement_scope,"
+            "INSERT INTO l1b_account_value (report_period_id, row_ordinal, statement_scope,"
             " source_account_id, account_name, amount_text, currency, unit_multiplier)"
             " VALUES (?, ?, 'CFS', ?, ?, ?, 'KRW', 1)",
             (period_id, ordinal, account_id, name, amount),
@@ -148,23 +148,23 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
     """Build the fixture. amended=True also inserts the post-as-of amendment."""
     ts = "2026-03-02T00:00:00.000Z"
     corp1 = conn.execute(
-        "INSERT INTO corporation (corp_code, corp_name, created_at)"
+        "INSERT INTO l1b_corporation (corp_code, corp_name, created_at)"
         " VALUES ('00126380', '알파산업', ?)",
         (ts,),
     ).lastrowid
     conn.execute(
-        "INSERT INTO corporation_profile (corporation_id, corp_class, industry_code,"
+        "INSERT INTO l1b_corporation_profile (corporation_id, corp_class, industry_code,"
         " fiscal_month, updated_at) VALUES (?, 'Y', '26', 12, ?)",
         (corp1, ts),
     )
     security = conn.execute(
-        "INSERT INTO security (corporation_id, stock_code, security_name, market,"
+        "INSERT INTO l1b_security (corporation_id, stock_code, security_name, market,"
         " created_at) VALUES (?, '000001', '알파산업', 'KOSPI', ?)",
         (corp1, ts),
     ).lastrowid
     # corp2: filing present, but NO profile and NO security (malformed-input probe)
     corp2 = conn.execute(
-        "INSERT INTO corporation (corp_code, corp_name, created_at)"
+        "INSERT INTO l1b_corporation (corp_code, corp_name, created_at)"
         " VALUES ('00199999', '베타상사', ?)",
         (ts,),
     ).lastrowid
@@ -260,13 +260,13 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
 
     # Market observations for corp1's security (latest trade date 2026-06-30).
     conn.execute(
-        "INSERT INTO market_observation (security_id, trade_date, close_text,"
+        "INSERT INTO l1b_market_observation (security_id, trade_date, close_text,"
         " market_cap_text, listed_shares_text, currency, observed_at)"
         " VALUES (?, '2026-06-29', '90', '3500', '40', 'KRW', '2026-06-29T09:00:00.000Z')",
         (security,),
     )
     conn.execute(
-        "INSERT INTO market_observation (security_id, trade_date, close_text,"
+        "INSERT INTO l1b_market_observation (security_id, trade_date, close_text,"
         " market_cap_text, listed_shares_text, currency, observed_at)"
         " VALUES (?, '2026-06-30', '91', '3600', '40', 'KRW', '2026-06-30T09:00:00.000Z')",
         (security,),
@@ -328,7 +328,7 @@ def db_conn(tmp_path: Path):
 def _values(conn: sqlite3.Connection, run_id: int) -> dict[tuple[str, int, str], tuple]:
     rows = conn.execute(
         "SELECT subject_kind, subject_id, indicator_code, value_text, status,"
-        " reason_code, input_refs_json FROM indicator_value WHERE compute_run_id = ?",
+        " reason_code, input_refs_json FROM l2_indicator_value WHERE compute_run_id = ?",
         (run_id,),
     ).fetchall()
     return {(r[0], r[1], r[2]): (r[3], r[4], r[5], r[6]) for r in rows}
@@ -341,7 +341,7 @@ def test_run_publishes_expected_indicators(db_conn: sqlite3.Connection) -> None:
 
     run = db_conn.execute(
         "SELECT status, formula_set_version, account_map_version,"
-        " selection_policy_json, input_fingerprint, detail_json FROM compute_run"
+        " selection_policy_json, input_fingerprint, detail_json FROM l2_compute_run"
         " WHERE id = ?",
         (run_id,),
     ).fetchone()
@@ -378,7 +378,7 @@ def test_run_publishes_expected_indicators(db_conn: sqlite3.Connection) -> None:
     # f_score is ok over two full years and lands in [0, 8].
     assert corp1_fundamentals["piotroski_f_score"][1] == "ok"
     assert Decimal(0) <= Decimal(corp1_fundamentals["piotroski_f_score"][0]) <= Decimal(8)
-    # provenance: ok values reference selected L1 account_value ids.
+    # provenance: ok values reference selected L1 l1b_account_value ids.
     roe_refs = json.loads(corp1_fundamentals["return_on_equity"][3])
     assert roe_refs["account_value_ids"], "roe must carry L1 provenance"
     per_refs = json.loads(corp1_security["price_to_earnings_ratio"][3])
@@ -397,10 +397,10 @@ def test_millisecond_ingestion_time_is_visible_before_microsecond_cutoff(
 ) -> None:
     ids = _seed(db_conn)
     db_conn.execute(
-        "UPDATE filing SET created_at = '2026-07-30T12:00:00.123Z'"
+        "UPDATE l1b_filing SET created_at = '2026-07-30T12:00:00.123Z'"
     )
     db_conn.execute(
-        "UPDATE market_observation SET observed_at = '2026-07-30T12:00:00.123Z'"
+        "UPDATE l1b_market_observation SET observed_at = '2026-07-30T12:00:00.123Z'"
     )
     db_conn.commit()
     snapshot = SnapshotSpec(
@@ -423,7 +423,7 @@ def test_rerun_publishes_new_run_with_same_fingerprint(db_conn: sqlite3.Connecti
 
     assert first != second
     rows = db_conn.execute(
-        "SELECT input_fingerprint, status FROM compute_run ORDER BY id"
+        "SELECT input_fingerprint, status FROM l2_compute_run ORDER BY id"
     ).fetchall()
     assert len(rows) == 2
     assert rows[0][0] == rows[1][0]
@@ -445,13 +445,13 @@ def test_exception_mid_compute_fails_run_with_zero_values(
     run_id = recompute_indicators(db_conn, _snapshot(), now=lambda: NOW)
 
     status, detail = db_conn.execute(
-        "SELECT status, detail_json FROM compute_run WHERE id = ?", (run_id,)
+        "SELECT status, detail_json FROM l2_compute_run WHERE id = ?", (run_id,)
     ).fetchone()
     assert status == "failed"
     assert "injected mid-compute failure" in detail
     assert (
         db_conn.execute(
-            "SELECT COUNT(*) FROM indicator_value WHERE compute_run_id = ?", (run_id,)
+            "SELECT COUNT(*) FROM l2_indicator_value WHERE compute_run_id = ?", (run_id,)
         ).fetchone()[0]
         == 0
     )
@@ -471,7 +471,7 @@ def test_amendment_after_as_of_is_invisible(db_conn: sqlite3.Connection) -> None
     assert corp1_values["net_profit_margin"][0] == str(Decimal(180) / Decimal(1200))
     # Fingerprint matches the un-amended selection (amendment never enters it).
     fingerprint = db_conn.execute(
-        "SELECT input_fingerprint FROM compute_run WHERE id = ?", (run_id,)
+        "SELECT input_fingerprint FROM l2_compute_run WHERE id = ?", (run_id,)
     ).fetchone()[0]
     clean_path = Path(db_conn.execute("PRAGMA database_list").fetchone()[2]).parent / "clean.db"
     clean = connect(clean_path)
@@ -479,7 +479,7 @@ def test_amendment_after_as_of_is_invisible(db_conn: sqlite3.Connection) -> None
     _seed(clean, amended=False)
     clean_run = recompute_indicators(clean, _snapshot(), now=lambda: NOW)
     clean_fingerprint = clean.execute(
-        "SELECT input_fingerprint FROM compute_run WHERE id = ?", (clean_run,)
+        "SELECT input_fingerprint FROM l2_compute_run WHERE id = ?", (clean_run,)
     ).fetchone()[0]
     clean.close()
     assert fingerprint == clean_fingerprint

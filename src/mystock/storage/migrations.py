@@ -2,11 +2,13 @@
 
 Migrations are ``NNNN_name.sql`` files in ``storage/migrations/``. Rules:
 - Applied in ascending version order.
-- Each applied file's sha256 is recorded in ``schema_migration``; if an applied
-  file's bytes later change, the runner refuses to proceed (never edit an
-  applied migration - add a new file instead).
-- Each migration runs inside one transaction together with its
-  ``schema_migration`` insert.
+- Each applied file's sha256 is recorded in the bookkeeping table
+  (``schema_migration`` before 0002, renamed ``meta_schema_migration`` by 0002);
+  if an applied file's bytes later change, the runner refuses to proceed
+  (never edit an applied migration - add a new file instead).
+- Each migration runs inside one transaction together with its bookkeeping
+  insert; the insert targets whichever bookkeeping table name exists after
+  the migration body ran (0002 renames the table mid-migration).
 - Before applying pending migrations to an existing non-empty database file,
   the runner takes a backup copy via sqlite3's backup API.
 """
@@ -62,16 +64,31 @@ def discover(migrations_dir: Path | None = None) -> list[MigrationFile]:
     return files
 
 
+# The bookkeeping table was created as schema_migration in 0001 and renamed
+# meta_schema_migration in 0002; both names are recognized so pre- and
+# post-rename databases are enforced identically.
+_BOOKKEEPING_TABLES = ("meta_schema_migration", "schema_migration")
+
+
+def _bookkeeping_table(conn: sqlite3.Connection) -> str | None:
+    """Return the name of the migration bookkeeping table, or None if absent."""
+    for name in _BOOKKEEPING_TABLES:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+        ).fetchone()
+        if exists:
+            return name
+    return None
+
+
 def _applied(conn: sqlite3.Connection) -> dict[str, str]:
-    """Return {version: sha256} of applied migrations ({} before schema_migration exists)."""
-    exists = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migration'"
-    ).fetchone()
-    if not exists:
+    """Return {version: sha256} of applied migrations ({} before the bookkeeping table exists)."""
+    table = _bookkeeping_table(conn)
+    if table is None:
         return {}
     return {
         version: sha256
-        for version, sha256 in conn.execute("SELECT version, sha256 FROM schema_migration")
+        for version, sha256 in conn.execute(f"SELECT version, sha256 FROM {table}")
     }
 
 
@@ -113,18 +130,25 @@ def _apply(conn: sqlite3.Connection, migration: MigrationFile) -> None:
     """Apply one migration file + record its checksum, atomically."""
     sql = migration.path.read_text(encoding="utf-8")
     applied_at = datetime.now(UTC).isoformat(timespec="milliseconds")
-    record = (
-        "INSERT INTO schema_migration (version, name, sha256, applied_at) VALUES ("
-        f"'{migration.version}', "
-        f"'{migration.name.replace(chr(39), chr(39) * 2)}', "
-        f"'{migration.sha256}', "
-        f"'{applied_at}'"
-        ");"
-    )
     try:
-        # executescript runs the whole string; explicit BEGIN/COMMIT makes the
-        # DDL and the bookkeeping insert one transaction.
-        conn.executescript(f"BEGIN;\n{sql}\n{record}\nCOMMIT;")
+        # BEGIN + migration body first: the bookkeeping insert is built only
+        # after the body ran, because 0002 renames the bookkeeping table
+        # (schema_migration -> meta_schema_migration) inside its own body.
+        # executescript leaves the explicit BEGIN transaction open, so the
+        # insert below joins the same transaction and commit() is atomic.
+        conn.executescript(f"BEGIN;\n{sql}")
+        table = _bookkeeping_table(conn)
+        if table is None:
+            conn.rollback()
+            raise MigrationError(
+                f"failed to apply {migration.path.name}: "
+                "no migration bookkeeping table exists after the migration body"
+            )
+        conn.execute(
+            f"INSERT INTO {table} (version, name, sha256, applied_at) VALUES (?, ?, ?, ?)",
+            (migration.version, migration.name, migration.sha256, applied_at),
+        )
+        conn.commit()
     except sqlite3.Error as exc:
         conn.rollback()
         raise MigrationError(f"failed to apply {migration.path.name}: {exc}") from exc

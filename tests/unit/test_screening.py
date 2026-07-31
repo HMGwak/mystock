@@ -1,7 +1,7 @@
 """Unit coverage for the screening engine (plan todo 14).
 
 Fixture DB is built with direct SQL inserts: corporation rows plus
-compute_run + indicator_value rows written by hand (no ingestion round-trip).
+l2_compute_run + l2_indicator_value rows written by hand (no ingestion round-trip).
 The screen engine reads L2 only, so L2 fixtures are the honest boundary.
 
 Scenarios:
@@ -48,7 +48,7 @@ def db_conn(tmp_path: Path) -> sqlite3.Connection:
 
 def _add_corporation(conn: sqlite3.Connection, name: str) -> int:
     cursor = conn.execute(
-        "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+        "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
         (f"{abs(hash(name)) % 10**8:08d}", name, TS),
     )
     corp_id = int(cursor.lastrowid)
@@ -56,17 +56,17 @@ def _add_corporation(conn: sqlite3.Connection, name: str) -> int:
     # screened fixture corp needs a non-financial profile, a KOSPI-listed
     # common-share security, and a row in the latest market snapshot.
     conn.execute(
-        "INSERT INTO corporation_profile (corporation_id, corp_class, industry_code,"
+        "INSERT INTO l1b_corporation_profile (corporation_id, corp_class, industry_code,"
         " fiscal_month, updated_at) VALUES (?, 'Y', '26111', 12, ?)",
         (corp_id, TS),
     )
     sec_cursor = conn.execute(
-        "INSERT INTO security (corporation_id, stock_code, security_name, market,"
+        "INSERT INTO l1b_security (corporation_id, stock_code, security_name, market,"
         " created_at) VALUES (?, ?, ?, 'KOSPI', ?)",
         (corp_id, f"{abs(hash(name)) % 10**5:05d}0", name, TS),
     )
     conn.execute(
-        "INSERT INTO market_observation (security_id, trade_date, close_text,"
+        "INSERT INTO l1b_market_observation (security_id, trade_date, close_text,"
         " market_cap_text, listed_shares_text, currency, observed_at)"
         " VALUES (?, '2026-07-30', '1000', NULL, NULL, 'KRW', ?)",
         (int(sec_cursor.lastrowid), TS),
@@ -76,7 +76,7 @@ def _add_corporation(conn: sqlite3.Connection, name: str) -> int:
 
 def _add_compute_run(conn: sqlite3.Connection, status: str = "complete") -> int:
     cursor = conn.execute(
-        "INSERT INTO compute_run (available_as_of, ingested_through, formula_set_version,"
+        "INSERT INTO l2_compute_run (available_as_of, ingested_through, formula_set_version,"
         " account_map_version, selection_policy_json, input_fingerprint, status,"
         " detail_json, started_at, finished_at)"
         " VALUES (?, ?, '1', '1', '{}', ?, ?, NULL, ?, ?)",
@@ -95,7 +95,7 @@ def _add_indicator(
     reason_code: str | None = None,
 ) -> None:
     conn.execute(
-        "INSERT INTO indicator_value (compute_run_id, subject_kind, subject_id,"
+        "INSERT INTO l2_indicator_value (compute_run_id, subject_kind, subject_id,"
         " indicator_code, basis, value_text, status, reason_code, input_refs_json,"
         " created_at) VALUES (?, 'corporation', ?, ?, 'annual', ?, ?, ?, '[]', ?)",
         (run_id, corp_id, code, value, status, reason_code, TS),
@@ -166,7 +166,7 @@ def _seed_three_corps(conn: sqlite3.Connection, run_id: int) -> dict[str, int]:
 def _results(conn: sqlite3.Connection, screen_run_id: int) -> dict[int, tuple]:
     rows = conn.execute(
         "SELECT corporation_id, passed, rank, score_text, details_json"
-        " FROM screen_result WHERE screen_run_id = ?",
+        " FROM l2_screen_result WHERE screen_run_id = ?",
         (screen_run_id,),
     ).fetchall()
     return {r[0]: (r[1], r[2], r[3], json.loads(r[4])) for r in rows}
@@ -270,7 +270,7 @@ def test_spec_hash_persisted_on_run(db_conn: sqlite3.Connection) -> None:
 
     screen_run_id = run_screen(db_conn, DEFAULT_BALANCED)
     row = db_conn.execute(
-        "SELECT spec_json, spec_sha256, compute_run_id FROM screen_run WHERE id = ?",
+        "SELECT spec_json, spec_sha256, compute_run_id FROM l2_screen_run WHERE id = ?",
         (screen_run_id,),
     ).fetchone()
     assert row[0] == canonical_json(DEFAULT_BALANCED)
@@ -395,7 +395,7 @@ def test_latest_complete_run_used_not_superseded(db_conn: sqlite3.Connection) ->
     results = _results(db_conn, explicit)
     assert results[corps["winner"]][0] == 1  # old run still passes
     run_row = db_conn.execute(
-        "SELECT compute_run_id FROM screen_run WHERE id = ?", (explicit,)
+        "SELECT compute_run_id FROM l2_screen_run WHERE id = ?", (explicit,)
     ).fetchone()
     assert run_row[0] == old_run
 
@@ -414,7 +414,7 @@ def test_empty_compute_run_yields_zero_results(db_conn: sqlite3.Connection) -> N
     db_conn.commit()
     screen_run_id = run_screen(db_conn, DEFAULT_BALANCED)
     count = db_conn.execute(
-        "SELECT COUNT(*) FROM screen_result WHERE screen_run_id = ?", (screen_run_id,)
+        "SELECT COUNT(*) FROM l2_screen_result WHERE screen_run_id = ?", (screen_run_id,)
     ).fetchone()
     assert count[0] == 0
 
@@ -422,7 +422,7 @@ def test_empty_compute_run_yields_zero_results(db_conn: sqlite3.Connection) -> N
 def test_no_complete_run_raises(db_conn: sqlite3.Connection) -> None:
     _add_compute_run(db_conn, status="failed")
     db_conn.commit()
-    with pytest.raises(ScreeningError, match="no complete compute_run"):
+    with pytest.raises(ScreeningError, match="no complete l2_compute_run"):
         run_screen(db_conn, DEFAULT_BALANCED)
 
 

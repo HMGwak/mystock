@@ -1,4 +1,4 @@
-"""Normalizer: DART fnlttSinglAcntAll response -> filing/report_period/account_value.
+"""Normalizer: DART fnlttSinglAcntAll response -> filing/l1b_report_period/l1b_account_value.
 
 PURE module: no sqlite3, no network, no clock. The ingest service
 (:mod:`mystock.ingestion.service`) fetches the bytes, preserves the raw file,
@@ -8,7 +8,7 @@ one transaction. Bodies are data only: json.loads, never eval/exec.
 Column semantics (plan todo 5; research .omo/drafts/research/opendart-api.md):
 
 - Each list[] row carries up to five amount cells; every cell becomes one
-  account_value under its own report_period, so column meaning never blends:
+  l1b_account_value under its own l1b_report_period, so column meaning never blends:
     - thstrm_amount: current period. BS -> instant; IS/CIS/CF/SCE -> annual
       for 사업보고서 (11011), quarter for interim reports (11013/11012/11014).
     - thstrm_add_amount: current cumulative (누적) -> ytd.
@@ -16,7 +16,7 @@ Column semantics (plan todo 5; research .omo/drafts/research/opendart-api.md):
       (period_role='comparative').
     - bfefrmtrm_amount: same rules, two periods back ('comparative').
     - an unrecognized sj_div stores value_semantics='unknown' (never guessed).
-- report_period.period_end stores the fiscal-YEAR LABEL of the column period
+- l1b_report_period.period_end stores the fiscal-YEAR LABEL of the column period
   for annual reports (bsns_year for thstrm, bsns_year-1 for frmtrm,
   bsns_year-2 for bfefrmtrm). Interim reports (11013/11012/11014) end their
   current period at the quarter/half-year end, not the fiscal year end, so
@@ -39,7 +39,7 @@ Cell rules:
   cells keep the row with amount NULL - never coerced to zero.
 - Unparseable amounts, duplicate account keys, and unknown/missing currency
   units are collected as explicit errors (NormalizedReport.errors, recorded in
-  the normalization_run detail); rows are never silently dropped.
+  the l1a_normalization_run detail); rows are never silently dropped.
 - account_id '-표준계정코드 미사용-' becomes NULL source_account_id;
   account_nm/account_detail are preserved verbatim as reported.
 - currency unit multipliers: 원=1, 천원=1000, 백만원=1000000. Unknown units
@@ -49,7 +49,7 @@ Structural problems (missing 'list' key, non-list 'list', non-dict rows,
 missing/inconsistent rcept_no/bsns_year/reprt_code/corp_code across rows,
 unknown reprt_code, missing sj_div, corp_code not matching the request) raise
 FinancialNormalizeError; the raw file stays preserved and the service records
-normalization_run outcome='error'. A structurally valid envelope with zero
+l1a_normalization_run outcome='error'. A structurally valid envelope with zero
 rows returns None (the service records outcome='no_data').
 """
 
@@ -131,13 +131,13 @@ class FinancialNormalizeError(DartError):
     """A fnlttSinglAcntAll body with vendor status 000 could not be normalized.
 
     The raw bytes are already preserved by the caller; the service records
-    normalization_run outcome='error' and the raw file is never deleted.
+    l1a_normalization_run outcome='error' and the raw file is never deleted.
     """
 
 
 @dataclass(frozen=True)
 class ReportPeriodData:
-    """One report_period row: one column of one statement within the filing."""
+    """One l1b_report_period row: one column of one statement within the filing."""
 
     statement_kind: str  # sj_div: BS | IS | CIS | CF | SCE | ...
     source_column: str  # thstrm_amount | thstrm_add_amount | frmtrm_amount | ...
@@ -150,9 +150,9 @@ class ReportPeriodData:
 
 @dataclass(frozen=True)
 class AccountValueData:
-    """One account_value row: one account's cell under one report column."""
+    """One l1b_account_value row: one account's cell under one report column."""
 
-    statement_kind: str  # + source_column identify the owning report_period
+    statement_kind: str  # + source_column identify the owning l1b_report_period
     source_column: str
     row_ordinal: int  # ord field (positional fallback) within the statement
     source_account_id: str | None  # None for '-표준계정코드 미사용-'
@@ -349,7 +349,7 @@ def normalize_fnltt_singl_acnt_all(
     for sj_div, statement_rows in statements.items():
         # Materialize every amount column present in the response, including
         # an all-empty column. An explicit empty cell is source information and
-        # must survive as account_value.amount_text=NULL; only a wholly absent
+        # must survive as l1b_account_value.amount_text=NULL; only a wholly absent
         # JSON field is not fabricated.
         active_columns = [
             column

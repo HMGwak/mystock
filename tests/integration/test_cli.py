@@ -119,9 +119,9 @@ def test_screen_export_csv(
 
 
 def test_screen_before_compute_exit_2(test_settings, capsys) -> None:
-    """Real run_screen against an empty tmp DB: no compute_run -> exit 2."""
+    """Real run_screen against an empty tmp DB: no l2_compute_run -> exit 2."""
     assert run_cli(["screen"]) == 2
-    assert "compute_run 없음" in capsys.readouterr().err
+    assert "l2_compute_run 없음" in capsys.readouterr().err
 
 
 def test_screen_unknown_spec_exit_2(test_settings, capsys) -> None:
@@ -152,7 +152,7 @@ def test_status_shows_quota_and_coverage(test_settings, monkeypatch, capsys) -> 
     out = capsys.readouterr().out
     assert "19480 / 19500" in out
     assert "57200 / 114400 (50.0%)" in out
-    assert "compute_run" in out and "screen_run" in out
+    assert "l2_compute_run" in out and "l2_screen_run" in out
 
 
 # --------------------------------------------------------------------- ingest
@@ -274,7 +274,7 @@ def test_compute(test_settings, monkeypatch, capsys) -> None:
         ),
     )
     assert run_cli(["compute", "--as-of", "2024-01-02"]) == 0
-    assert "compute_run 3" in capsys.readouterr().out
+    assert "l2_compute_run 3" in capsys.readouterr().out
 
 
 def test_compute_failed_run_exit_2(test_settings, monkeypatch, capsys) -> None:

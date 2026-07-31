@@ -1,4 +1,4 @@
-"""Compute engine (plan todo 13): snapshot selection + atomic compute_run publish.
+"""Compute engine (plan todo 13): snapshot selection + atomic l2_compute_run publish.
 
 Pipeline per run:
   1. Layer1Reader selects L1 facts under the SnapshotSpec: only filings with
@@ -9,12 +9,12 @@ Pipeline per run:
      as_of replaces the original; one accepted after as_of never leaks in).
   2. AccountResolver (pure, versioned) resolves canonical metrics;
      compute_company_indicators (pure) evaluates the full catalog.
-  3. ONE transaction publishes compute_run(status="complete") + every
-     indicator_value row - partial publication is impossible by construction.
+  3. ONE transaction publishes l2_compute_run(status="complete") + every
+     l2_indicator_value row - partial publication is impossible by construction.
 
 Failure doctrine: an unexpected exception anywhere in selection/compute marks
-the WHOLE run failed (one compute_run row, status="failed", detail_json with
-the error) and publishes ZERO indicator_value rows. A missing value is a
+the WHOLE run failed (one l2_compute_run row, status="failed", detail_json with
+the error) and publishes ZERO l2_indicator_value rows. A missing value is a
 status, never an exception and never a zero.
 
 Scope constraints (plan): old runs are never UPDATEd, there is no manual-edit
@@ -145,13 +145,13 @@ class Layer1Reader:
         """corp_code/name + latest-known profile per corporation (may be absent)."""
         profiles: dict[CorporationId, CorporationProfile] = {}
         corp_rows = self._conn.execute(
-            "SELECT id, corp_code, corp_name FROM corporation"
+            "SELECT id, corp_code, corp_name FROM l1b_corporation"
         ).fetchall()
         profile_rows = {
             row[0]: row
             for row in self._conn.execute(
                 "SELECT corporation_id, corp_class, industry_code, fiscal_month"
-                " FROM corporation_profile"
+                " FROM l1b_corporation_profile"
             ).fetchall()
         }
         for corp_id, corp_code, corp_name in corp_rows:
@@ -170,7 +170,7 @@ class Layer1Reader:
         """Linked securities per corporation (unlinked securities excluded)."""
         result: dict[CorporationId, list[SecurityId]] = {}
         for security_id, corporation_id in self._conn.execute(
-            "SELECT id, corporation_id FROM security"
+            "SELECT id, corporation_id FROM l1b_security"
             " WHERE corporation_id IS NOT NULL ORDER BY id"
         ).fetchall():
             result.setdefault(CorporationId(corporation_id), []).append(SecurityId(security_id))
@@ -190,7 +190,7 @@ class Layer1Reader:
         as_of_date = snapshot.available_as_of.date()
         rows = self._conn.execute(
             "SELECT id, corporation_id, business_year, report_code, statement_scope,"
-            " accepted_at, created_at FROM filing WHERE accepted_at IS NOT NULL"
+            " accepted_at, created_at FROM l1b_filing WHERE accepted_at IS NOT NULL"
         ).fetchall()
         scope_rank = {scope: rank for rank, scope in enumerate(snapshot.scope_order)}
         best: dict[tuple[int, str, str], tuple[int, float, int, int]] = {}
@@ -216,10 +216,10 @@ class Layer1Reader:
         dict[CorporationId, tuple[FinancialFact, ...]],
         dict[tuple[int, str], tuple[int, ...]],
     ]:
-        """Snapshot-selected facts per corporation + receipt_no -> account_value ids.
+        """Snapshot-selected facts per corporation + receipt_no -> l1b_account_value ids.
 
         The id map lets the engine translate IndicatorResult.evidence_ids
-        (receipt numbers) into L1 account_value ids for input_refs_json.
+        (receipt numbers) into L1 l1b_account_value ids for input_refs_json.
         Rows with NULL amount are skipped: missing stays missing, never zero.
         """
         selected = self.select_filings(snapshot)
@@ -234,10 +234,10 @@ class Layer1Reader:
                 " rp.period_role, rp.period_start, rp.period_end, av.amount_text,"
                 " av.currency, av.unit_multiplier, av.source_value_text,"
                 " cp.fiscal_month"
-                " FROM account_value av"
-                " JOIN report_period rp ON rp.id = av.report_period_id"
-                " JOIN filing f ON f.id = rp.filing_id"
-                " LEFT JOIN corporation_profile cp ON cp.corporation_id = f.corporation_id"
+                " FROM l1b_account_value av"
+                " JOIN l1b_report_period rp ON rp.id = av.report_period_id"
+                " JOIN l1b_filing f ON f.id = rp.filing_id"
+                " LEFT JOIN l1b_corporation_profile cp ON cp.corporation_id = f.corporation_id"
                 f" WHERE f.id IN ({placeholders}) AND av.amount_text IS NOT NULL"
                 " ORDER BY av.id",
                 filing_ids,
@@ -312,7 +312,7 @@ class Layer1Reader:
             "     PARTITION BY security_id, trade_date"
             "     ORDER BY julianday(observed_at) DESC, id DESC"
             "   ) AS recency_rank"
-            "   FROM market_observation mo"
+            "   FROM l1b_market_observation mo"
             "   WHERE trade_date <= ? AND julianday(observed_at) <= julianday(?)"
             " )"
             " WHERE recency_rank = 1 AND close_text IS NOT NULL"
@@ -405,13 +405,13 @@ def _value_row(
 
 
 _VALUE_INSERT: Final = (
-    "INSERT INTO indicator_value (compute_run_id, subject_kind, subject_id,"
+    "INSERT INTO l2_indicator_value (compute_run_id, subject_kind, subject_id,"
     " indicator_code, basis, value_text, status, reason_code, input_refs_json,"
     " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 _RUN_INSERT: Final = (
-    "INSERT INTO compute_run (available_as_of, ingested_through,"
+    "INSERT INTO l2_compute_run (available_as_of, ingested_through,"
     " formula_set_version, account_map_version, selection_policy_json,"
     " input_fingerprint, status, detail_json, started_at, finished_at)"
     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -502,11 +502,11 @@ def recompute_indicators(
     corporation-subject rows only, zero security-subject rows), "market" (L2b,
     only the market-data-coupled valuation ratios), or "all" (both, the
     current default). The requested layer is recorded in
-    compute_run.selection_policy_json.
+    l2_compute_run.selection_policy_json.
 
     On ANY unexpected exception the run is recorded as failed (separate
-    transaction, zero indicator_value rows) and the exception is swallowed
-    into detail_json - callers distinguish outcomes via compute_run.status.
+    transaction, zero l2_indicator_value rows) and the exception is swallowed
+    into detail_json - callers distinguish outcomes via l2_compute_run.status.
     """
     reader = reader if reader is not None else Layer1Reader(conn)
     resolver = resolver if resolver is not None else AccountResolver()
@@ -606,7 +606,7 @@ def recompute_indicators(
 
 @dataclass(frozen=True)
 class ComputeRunInfo:
-    """One compute_run row as the CLI displays it."""
+    """One l2_compute_run row as the CLI displays it."""
 
     id: int
     available_as_of: str
@@ -620,17 +620,17 @@ class ComputeRunInfo:
 def latest_compute_run(
     conn: sqlite3.Connection, run_id: int | None = None
 ) -> ComputeRunInfo | None:
-    """The requested run, else the most recent compute_run; None if none exist."""
+    """The requested run, else the most recent l2_compute_run; None if none exist."""
     if run_id is not None:
         row = conn.execute(
             "SELECT id, available_as_of, status, input_fingerprint, started_at,"
-            " finished_at, detail_json FROM compute_run WHERE id = ?",
+            " finished_at, detail_json FROM l2_compute_run WHERE id = ?",
             (run_id,),
         ).fetchone()
     else:
         row = conn.execute(
             "SELECT id, available_as_of, status, input_fingerprint, started_at,"
-            " finished_at, detail_json FROM compute_run ORDER BY id DESC LIMIT 1"
+            " finished_at, detail_json FROM l2_compute_run ORDER BY id DESC LIMIT 1"
         ).fetchone()
     if row is None:
         return None

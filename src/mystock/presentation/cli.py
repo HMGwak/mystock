@@ -14,7 +14,7 @@ Subcommands:
 Presentation rules (design-advisory §2): NO SQL and NO formulas here - every
 handler composes service calls and prints human-readable tables with plain str
 formatting (no rich/typer). Exit codes: 0 ok, 2 for usage/state errors
-(argparse errors, unknown spec, screen before any compute_run, ...).
+(argparse errors, unknown spec, screen before any l2_compute_run, ...).
 QuotaExhausted on a bootstrap is a clean stop, not an error (exit 0).
 """
 
@@ -310,7 +310,7 @@ def _ingest_market_snapshot(rt: _Runtime, client: FdrClient, day: date) -> str:
     )
     result = normalize_snapshot(rt.conn, raw_id, day, fetch.records)
     return (
-        f"{result.inserted_rows} rows (raw_file={int(raw_id)},"
+        f"{result.inserted_rows} rows (l1a_raw_file={int(raw_id)},"
         f" flags={len(result.flags)}, new_codes={len(result.new_security_codes)})"
     )
 
@@ -422,10 +422,10 @@ def _cmd_compute(args: argparse.Namespace) -> int:
     info = latest_compute_run(rt.conn, int(run_id))
     if info is None or info.status != "complete":
         detail = info.detail_json if info else "no run row"
-        print(f"compute_run {int(run_id)} 실패: {detail}", file=sys.stderr)
+        print(f"l2_compute_run {int(run_id)} 실패: {detail}", file=sys.stderr)
         return 2
     _print_kv(
-        f"compute_run {info.id}:",
+        f"l2_compute_run {info.id}:",
         (
             ("status", info.status),
             ("layer", args.layer),
@@ -449,13 +449,13 @@ def _cmd_screen(args: argparse.Namespace) -> int:
     try:
         screen_run_id = run_screen(rt.conn, spec)
     except ScreeningError as exc:
-        if "no complete compute_run" in str(exc):
-            print("compute_run 없음: 먼저 `mystock compute`를 실행하세요.", file=sys.stderr)
+        if "no complete l2_compute_run" in str(exc):
+            print("l2_compute_run 없음: 먼저 `mystock compute`를 실행하세요.", file=sys.stderr)
         else:
             print(f"screen 실패: {exc}", file=sys.stderr)
         return 2
     rows = load_screen_results(rt.conn, screen_run_id, top=args.top)
-    print(f"screen_run {screen_run_id} (spec={spec.name}, top {args.top})")
+    print(f"l2_screen_run {screen_run_id} (spec={spec.name}, top {args.top})")
     _print_result_table(rows)
     if args.export:
         _export_csv(Path(args.export), rows)
@@ -497,14 +497,14 @@ def _cmd_status(_args: argparse.Namespace) -> int:
         "latest runs:",
         (
             (
-                "compute_run",
+                "l2_compute_run",
                 f"#{compute.id} {compute.status} (as_of {compute.available_as_of})"
                 if compute
                 else "(없음)",
             ),
             (
-                "screen_run",
-                f"#{screen.id} spec={screen.spec_name} (compute_run #{screen.compute_run_id})"
+                "l2_screen_run",
+                f"#{screen.id} spec={screen.spec_name} (l2_compute_run #{screen.compute_run_id})"
                 if screen
                 else "(없음)",
             ),
@@ -560,7 +560,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_update.set_defaults(handler=_cmd_update)
 
-    p_compute = sub.add_parser("compute", help="지표 전체 재계산 (compute_run 발행)")
+    p_compute = sub.add_parser("compute", help="지표 전체 재계산 (l2_compute_run 발행)")
     p_compute.add_argument(
         "--as-of",
         type=_as_of,

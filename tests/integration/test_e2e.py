@@ -89,22 +89,22 @@ def _seed_corporation(
 ) -> int:
     """Corporation + non-financial/financial profile + KOSPI common share + quote."""
     cursor = conn.execute(
-        "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+        "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
         (corp_code, name, "2026-07-30T00:00:00.000Z"),
     )
     corp_id = int(cursor.lastrowid)
     conn.execute(
-        "INSERT INTO corporation_profile (corporation_id, corp_class, industry_code,"
+        "INSERT INTO l1b_corporation_profile (corporation_id, corp_class, industry_code,"
         " fiscal_month, updated_at) VALUES (?, 'Y', ?, 12, ?)",
         (corp_id, industry_code, "2026-07-30T00:00:00.000Z"),
     )
     sec_cursor = conn.execute(
-        "INSERT INTO security (corporation_id, stock_code, security_name, market,"
+        "INSERT INTO l1b_security (corporation_id, stock_code, security_name, market,"
         " created_at) VALUES (?, ?, ?, 'KOSPI', ?)",
         (corp_id, stock_code, name, "2026-07-30T00:00:00.000Z"),
     )
     conn.execute(
-        "INSERT INTO market_observation (security_id, trade_date, close_text,"
+        "INSERT INTO l1b_market_observation (security_id, trade_date, close_text,"
         " market_cap_text, listed_shares_text, currency, observed_at)"
         " VALUES (?, ?, '53000', ?, '6000000', 'KRW', ?)",
         (int(sec_cursor.lastrowid), TRADE_DATE, market_cap, "2026-07-30T00:00:00.000Z"),
@@ -161,7 +161,7 @@ def e2e_db(tmp_path: Path):
             assert result.scope == "CFS"
             assert result.errors == ()
         # fnlttSinglAcntAll carries no rcept_dt; simulate discovery's accepted_at.
-        conn.execute("UPDATE filing SET accepted_at = ?", (RECEIPT_DATE,))
+        conn.execute("UPDATE l1b_filing SET accepted_at = ?", (RECEIPT_DATE,))
         conn.commit()
         yield conn, samsung_id, bank_id
     finally:
@@ -173,14 +173,16 @@ def _compute(conn: sqlite3.Connection) -> int:
     run_id = recompute_indicators(
         conn, SnapshotSpec(available_as_of=AS_OF, ingested_through=INGESTED_THROUGH)
     )
-    status = conn.execute("SELECT status FROM compute_run WHERE id = ?", (int(run_id),)).fetchone()
+    status = conn.execute(
+        "SELECT status FROM l2_compute_run WHERE id = ?", (int(run_id),)
+    ).fetchone()
     assert status[0] == "complete"
     return int(run_id)
 
 
 def _indicator(conn: sqlite3.Connection, run_id: int, corp_id: int, code: str):
     return conn.execute(
-        "SELECT value_text, status, reason_code FROM indicator_value"
+        "SELECT value_text, status, reason_code FROM l2_indicator_value"
         " WHERE compute_run_id = ? AND subject_kind = 'corporation' AND subject_id = ?"
         " AND indicator_code = ?",
         (run_id, corp_id, code),
@@ -205,7 +207,7 @@ def test_e2e_samsung_like_hand_calculated_indicators(e2e_db) -> None:
 
     # PER is a security-subject valuation indicator: marcap 3180억 / NI 265억 = 12.
     row = conn.execute(
-        "SELECT value_text, status FROM indicator_value"
+        "SELECT value_text, status FROM l2_indicator_value"
         " WHERE compute_run_id = ? AND subject_kind = 'security'"
         " AND indicator_code = 'price_to_earnings_ratio'",
         (run_id,),
@@ -238,7 +240,7 @@ def test_e2e_screen_full_cycle(e2e_db) -> None:
         row[0]: row[1:]
         for row in conn.execute(
             "SELECT corporation_id, passed, rank, score_text, details_json"
-            " FROM screen_result WHERE screen_run_id = ?",
+            " FROM l2_screen_result WHERE screen_run_id = ?",
             (screen_run_id,),
         ).fetchall()
     }
@@ -276,7 +278,7 @@ OFS_CANDIDATE_LIMIT = 10
 
 def _load_raw_bytes(conn: sqlite3.Connection, raw_file_id: int) -> tuple[bytes, str]:
     file_path, codec, vendor_status = conn.execute(
-        "SELECT file_path, storage_codec, vendor_status FROM raw_file WHERE id = ?",
+        "SELECT file_path, storage_codec, vendor_status FROM l1a_raw_file WHERE id = ?",
         (raw_file_id,),
     ).fetchone()
     blob = Path(file_path).read_bytes()
@@ -319,8 +321,8 @@ def test_smoke_real_dart_and_fdr(tmp_path: Path) -> None:
 
         def corp_code_for(stock_code: str) -> str:
             row = conn.execute(
-                "SELECT c.corp_code FROM corporation c"
-                " JOIN security s ON s.corporation_id = c.id WHERE s.stock_code = ?",
+                "SELECT c.corp_code FROM l1b_corporation c"
+                " JOIN l1b_security s ON s.corporation_id = c.id WHERE s.stock_code = ?",
                 (stock_code,),
             ).fetchone()
             assert row is not None, f"stock {stock_code} not in corplist"
@@ -367,8 +369,8 @@ def test_smoke_real_dart_and_fdr(tmp_path: Path) -> None:
             corp_code = corp_code_for(code)
             ingest_company_profiles(conn, client, store, settings, corp_codes=[corp_code])
             profile = conn.execute(
-                "SELECT corp_class FROM corporation_profile p"
-                " JOIN corporation c ON c.id = p.corporation_id WHERE c.corp_code = ?",
+                "SELECT corp_class FROM l1b_corporation_profile p"
+                " JOIN l1b_corporation c ON c.id = p.corporation_id WHERE c.corp_code = ?",
                 (corp_code,),
             ).fetchone()
             corp_class = profile[0] if profile is not None else None

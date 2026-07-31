@@ -3,16 +3,16 @@
 Processing order per report (design-advisory §6):
 cache check (request_fingerprint + revision_token) -> budget reserve -> fetch
 -> commit raw -> inspect vendor status -> normalize from stored bytes -> commit
-the batch plus its normalization_run in ONE transaction.
+the batch plus its l1a_normalization_run in ONE transaction.
 
 Scope policy: fs_div=CFS first; on vendor status 013 the CFS raw is kept as a
 cached no_data and OFS is fetched. Scope is NEVER mixed inside one report -
-every account_value of a batch carries the single chosen scope, and
-filing.statement_scope records it (report_period inherits scope via filing).
-CFS 013 + OFS 013 = outcome 'no_data' (one normalization_run per raw), never
+every l1b_account_value of a batch carries the single chosen scope, and
+filing.statement_scope records it (l1b_report_period inherits scope via filing).
+CFS 013 + OFS 013 = outcome 'no_data' (one l1a_normalization_run per raw), never
 an exception.
 
-Idempotency: exactly one normalization_run keyed by
+Idempotency: exactly one l1a_normalization_run keyed by
 (raw_file_id, normalizer_version) is written per attempt; a cached raw that
 already has one is replayed from its recorded detail without inserting
 duplicate rows. The raw file is never deleted on normalize failure, and
@@ -23,7 +23,7 @@ Bootstrap (plan todo 7): bootstrap_dart backfills the whole listed (Y/K)
 universe x bsns_year 2015..current (inclusive) x all four reprt_codes by
 calling ingest_dart_report per slot - fnlttSinglAcntAll directly, list.json
 is never called (it is update-only). Progress is reconstructed from
-ingestion_run + raw_file (no separate state file), so a restart resumes from
+l1a_ingestion_run + l1a_raw_file (no separate state file), so a restart resumes from
 the uncollected slots; QuotaExhausted stops the loop cleanly with progress
 and ETA reported, and individual failures are recorded as failed runs while
 the loop continues (aborting after a run of consecutive failures).
@@ -118,12 +118,12 @@ def ingest_dart_report(
     ``revision_token`` (the newest rcept_no discovered via list.json - see
     dart.latest_filing_revision_token) restricts the cache to a raw stored
     with that exact token: a newly discovered amendment bypasses stale raws.
-    QuotaExhausted/VendorStatusError/... mark the ingestion_run and propagate;
+    QuotaExhausted/VendorStatusError/... mark the l1a_ingestion_run and propagate;
     the caller (bootstrap loop, todo 7) decides how to continue.
     """
     _validate_request(corp_code, bsns_year, reprt_code)
     row = conn.execute(
-        "SELECT id FROM corporation WHERE corp_code = ?", (corp_code,)
+        "SELECT id FROM l1b_corporation WHERE corp_code = ?", (corp_code,)
     ).fetchone()
     if row is None:
         raise UnknownCorporationError(
@@ -282,7 +282,7 @@ def _ingest_report(
         chosen, scope = cfs_raw, "CFS"
 
     existing = conn.execute(
-        "SELECT id, outcome, detail_json FROM normalization_run"
+        "SELECT id, outcome, detail_json FROM l1a_normalization_run"
         " WHERE raw_file_id = ? AND normalizer_version = ?",
         (int(chosen.id), NORMALIZER_FINANCIALS),
     ).fetchone()
@@ -459,7 +459,7 @@ def _unclobbered(directory: Path, filename: str) -> str:
     """Pick a free filename instead of overwriting an existing raw file.
 
     raw payloads are immutable originals (L1a): an amendment refetch or a
-    forced refresh must never replace bytes an older raw_file row points to.
+    forced refresh must never replace bytes an older l1a_raw_file row points to.
     """
     if not (directory / filename).exists():
         return filename
@@ -480,14 +480,14 @@ def _replay(
     fetched: int,
     cached: int,
 ) -> ReportIngestResult:
-    """Rebuild the result from a previously recorded normalization_run."""
+    """Rebuild the result from a previously recorded l1a_normalization_run."""
     _run_id, outcome, detail_json = existing
     detail = json.loads(detail_json) if detail_json else {}
     if outcome == "error":
         # Same bytes + same normalizer version = the same failure; surface it
         # again instead of silently skipping.
         raise FinancialNormalizeError(
-            f"raw_file already failed normalization with {NORMALIZER_FINANCIALS}: "
+            f"l1a_raw_file already failed normalization with {NORMALIZER_FINANCIALS}: "
             f"{detail.get('error', 'no detail')}"
         )
     scope = detail.get("scope")
@@ -536,22 +536,22 @@ def _commit_batch(
     normalized: NormalizedReport,
     raw_file_id: int,
 ) -> tuple[int, int]:
-    """Insert filing + report_periods + account_values + normalization_run atomically.
+    """Insert filing + report_periods + account_values + l1a_normalization_run atomically.
 
     One transaction: a crash leaves either the whole batch (with its run row)
     or nothing, so a later cache hit can never see data without its
-    normalization_run and duplicate it.
+    l1a_normalization_run and duplicate it.
     """
     now = _utcnow()
     with conn:
         conn.execute(
-            "INSERT INTO filing ("
+            "INSERT INTO l1b_filing ("
             " corporation_id, receipt_no, business_year, report_code, statement_scope,"
             " accepted_at, created_at"
             " ) VALUES (?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(receipt_no) DO UPDATE SET"
             " statement_scope = excluded.statement_scope,"
-            " accepted_at = COALESCE(filing.accepted_at, excluded.accepted_at)",
+            " accepted_at = COALESCE(l1b_filing.accepted_at, excluded.accepted_at)",
             (
                 corporation_id,
                 normalized.receipt_no,
@@ -563,12 +563,12 @@ def _commit_batch(
             ),
         )
         filing_id = conn.execute(
-            "SELECT id FROM filing WHERE receipt_no = ?", (normalized.receipt_no,)
+            "SELECT id FROM l1b_filing WHERE receipt_no = ?", (normalized.receipt_no,)
         ).fetchone()[0]
         period_ids: dict[tuple[str, str], int] = {}
         for period in normalized.periods:
             cursor = conn.execute(
-                "INSERT INTO report_period ("
+                "INSERT INTO l1b_report_period ("
                 " filing_id, statement_kind, source_column, period_role, value_semantics,"
                 " period_start, period_end, duration_days"
                 " ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -586,7 +586,7 @@ def _commit_batch(
             period_ids[(period.statement_kind, period.source_column)] = cursor.lastrowid or 0
         for value in normalized.values:
             conn.execute(
-                "INSERT INTO account_value ("
+                "INSERT INTO l1b_account_value ("
                 " report_period_id, row_ordinal, statement_scope, source_account_id,"
                 " account_name, account_detail, source_value_text, amount_text,"
                 " currency, unit_multiplier"
@@ -612,7 +612,7 @@ def _commit_batch(
             "errors": list(normalized.errors),
         }
         conn.execute(
-            "INSERT INTO normalization_run ("
+            "INSERT INTO l1a_normalization_run ("
             " raw_file_id, normalizer_version, outcome, detail_json, started_at, finished_at"
             " ) VALUES (?, ?, 'data', ?, ?, ?)",
             (
@@ -679,13 +679,13 @@ def bootstrap_dart(
     """Backfill fnlttSinglAcntAll for the whole listed universe, resumably.
 
     Targets: corporations that have a security (stock_code) AND a
-    corporation_profile with corp_class in (Y, K). The cartesian product
+    l1b_corporation_profile with corp_class in (Y, K). The cartesian product
     targets x years x reprt_codes is iterated in a fixed (corp, year, reprt)
     order, each slot via :func:`ingest_dart_report` (CFS first, OFS fallback
     on 013); list.json is never called.
 
     Resume model: NO separate state file. A slot counts as collected iff
-    raw_file already holds its CFS raw with vendor status 000, or any OFS raw
+    l1a_raw_file already holds its CFS raw with vendor status 000, or any OFS raw
     (an OFS raw exists only after the 013 fallback ran to completion); a slot
     interrupted between the 013 CFS raw and the OFS fetch is retried with the
     CFS leg served from cache - never a duplicate network call.
@@ -849,9 +849,9 @@ def _bootstrap_targets(conn: sqlite3.Connection) -> list[str]:
     return [
         row[0]
         for row in conn.execute(
-            "SELECT DISTINCT c.corp_code FROM corporation c"
-            " JOIN security s ON s.corporation_id = c.id"
-            " JOIN corporation_profile p ON p.corporation_id = c.id"
+            "SELECT DISTINCT c.corp_code FROM l1b_corporation c"
+            " JOIN l1b_security s ON s.corporation_id = c.id"
+            " JOIN l1b_corporation_profile p ON p.corporation_id = c.id"
             " WHERE p.corp_class IN ('Y', 'K')"
             " ORDER BY c.corp_code"
         )
@@ -866,7 +866,7 @@ def _uncollected_slots(
 ) -> list[tuple[str, int, str]]:
     """Cartesian (corp, year, reprt) slots with no completed raw yet.
 
-    A slot is collected iff raw_file holds its CFS raw with vendor status 000
+    A slot is collected iff l1a_raw_file holds its CFS raw with vendor status 000
     (the data path completed) or ANY OFS raw (the 013 fallback ran - it only
     ever follows a CFS 013). A CFS raw with status 013 but no OFS raw means
     the previous run was interrupted mid-fallback (e.g. quota hit between the
@@ -876,7 +876,7 @@ def _uncollected_slots(
     data_fingerprints: set[str] = set()
     all_fingerprints: set[str] = set()
     for fingerprint, vendor_status in conn.execute(
-        "SELECT request_fingerprint, vendor_status FROM raw_file"
+        "SELECT request_fingerprint, vendor_status FROM l1a_raw_file"
         " WHERE source = 'dart' AND endpoint = ?",
         (FINANCIALS_ENDPOINT,),
     ):
@@ -950,15 +950,15 @@ def listed_stock_codes(conn: sqlite3.Connection) -> list[str]:
     """All known stock codes (drives OHLCV backfill in `ingest market`)."""
     return [
         row[0]
-        for row in conn.execute("SELECT stock_code FROM security ORDER BY stock_code")
+        for row in conn.execute("SELECT stock_code FROM l1b_security ORDER BY stock_code")
     ]
 
 
 def latest_ingestion_runs(conn: sqlite3.Connection, *, limit: int = 5) -> list[dict]:
-    """Most recent ingestion_run rows as plain dicts (status display only)."""
+    """Most recent l1a_ingestion_run rows as plain dicts (status display only)."""
     rows = conn.execute(
         "SELECT id, source, kind, outcome, started_at, finished_at, detail_json"
-        " FROM ingestion_run ORDER BY id DESC LIMIT ?",
+        " FROM l1a_ingestion_run ORDER BY id DESC LIMIT ?",
         (limit,),
     ).fetchall()
     return [

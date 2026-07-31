@@ -52,7 +52,7 @@ def _db() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     migrate(conn)
     conn.execute(
-        "INSERT INTO ingestion_run (id, source, kind, started_at, finished_at, outcome)"
+        "INSERT INTO l1a_ingestion_run (id, source, kind, started_at, finished_at, outcome)"
         " VALUES (1, 'dart', 'test', '2026-07-31', '2026-07-31', 'complete')"
     )
     return conn
@@ -75,7 +75,7 @@ def test_raw_file_store_relative_roundtrip(tmp_path: Path) -> None:
         filename="00126380.json.gz",
         codec="gzip",
     )
-    row = conn.execute("SELECT file_path FROM raw_file WHERE id = ?", (stored.id,)).fetchone()
+    row = conn.execute("SELECT file_path FROM l1a_raw_file WHERE id = ?", (stored.id,)).fetchone()
     assert row[0] == "l1_raw/dart/company/00126380.json.gz"
 
     found = store.find("dart", "test.json", request_fingerprint(params))
@@ -102,7 +102,7 @@ def test_raw_file_store_legacy_absolute_still_loads(tmp_path: Path) -> None:
         filename="x.json.gz",
         codec="gzip",
     )
-    row = conn.execute("SELECT file_path FROM raw_file WHERE id = ?", (stored.id,)).fetchone()
+    row = conn.execute("SELECT file_path FROM l1a_raw_file WHERE id = ?", (stored.id,)).fetchone()
     assert row[0] == str(directory / "x.json.gz")
 
     found = store.find("dart", "legacy.json", request_fingerprint(params))

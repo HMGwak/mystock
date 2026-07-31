@@ -185,15 +185,15 @@ def seed_corporation(
     conn: sqlite3.Connection, corp_code: str, corp_name: str, stock_code: str | None
 ) -> int:
     conn.execute(
-        "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+        "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
         (corp_code, corp_name, "2026-07-30T00:00:00.000Z"),
     )
     corporation_id = conn.execute(
-        "SELECT id FROM corporation WHERE corp_code = ?", (corp_code,)
+        "SELECT id FROM l1b_corporation WHERE corp_code = ?", (corp_code,)
     ).fetchone()[0]
     if stock_code is not None:
         conn.execute(
-            "INSERT INTO security (corporation_id, stock_code, security_name, created_at)"
+            "INSERT INTO l1b_security (corporation_id, stock_code, security_name, created_at)"
             " VALUES (?, ?, ?, ?)",
             (corporation_id, stock_code, corp_name, "2026-07-30T00:00:00.000Z"),
         )
@@ -376,7 +376,7 @@ def test_budget_reserve_then_exhaustion() -> None:
         budget.reserve(1)
 
     row = conn.execute(
-        "SELECT reserved_calls, hard_limit FROM api_quota_day WHERE source = 'dart'"
+        "SELECT reserved_calls, hard_limit FROM meta_api_quota_day WHERE source = 'dart'"
     ).fetchone()
     assert row == (2, 2)
     assert budget.remaining() == 0
@@ -394,7 +394,7 @@ def test_budget_rolls_over_at_new_kst_date() -> None:
     budget.reserve(1)  # new day: fresh allowance
 
     rows = conn.execute(
-        "SELECT quota_date, reserved_calls FROM api_quota_day ORDER BY quota_date"
+        "SELECT quota_date, reserved_calls FROM meta_api_quota_day ORDER BY quota_date"
     ).fetchall()
     assert rows == [("2026-07-30", 2), ("2026-07-31", 1)]
     conn.close()
@@ -420,7 +420,7 @@ def test_budget_default_matches_settings(tmp_path: Path) -> None:
 
 def _insert_run(conn: sqlite3.Connection) -> int:
     conn.execute(
-        "INSERT INTO ingestion_run (id, source, kind, started_at)"
+        "INSERT INTO l1a_ingestion_run (id, source, kind, started_at)"
         " VALUES (1, 'dart', 'financials', '2026-07-30T00:00:00.000Z')"
     )
     conn.commit()
@@ -468,7 +468,7 @@ def test_raw_store_gzip_roundtrip_sha256_over_pre_gzip_bytes(conn, tmp_path: Pat
     assert store.load_bytes(stored) == body
 
     row = conn.execute(
-        "SELECT storage_codec, request_json, payload_sha256 FROM raw_file WHERE id = ?",
+        "SELECT storage_codec, request_json, payload_sha256 FROM l1a_raw_file WHERE id = ?",
         (int(stored.id),),
     ).fetchone()
     assert row[0] == "gzip"
@@ -562,20 +562,20 @@ def test_corplist_ingest_happy_path(conn, tmp_path: Path) -> None:
     assert result.from_cache is False
 
     corporations = conn.execute(
-        "SELECT corp_code, corp_name FROM corporation ORDER BY corp_code"
+        "SELECT corp_code, corp_name FROM l1b_corporation ORDER BY corp_code"
     ).fetchall()
     assert [code for code, _ in corporations] == ["00126380", "00164779", "00999999"]
     securities = conn.execute(
-        "SELECT stock_code, security_name FROM security ORDER BY stock_code"
+        "SELECT stock_code, security_name FROM l1b_security ORDER BY stock_code"
     ).fetchall()
     assert [code for code, _ in securities] == ["000660", "005930"]
     # non-listed corporation has no security
     unlisted_id = conn.execute(
-        "SELECT id FROM corporation WHERE corp_code = '00999999'"
+        "SELECT id FROM l1b_corporation WHERE corp_code = '00999999'"
     ).fetchone()[0]
     assert (
         conn.execute(
-            "SELECT COUNT(*) FROM security WHERE corporation_id = ?", (unlisted_id,)
+            "SELECT COUNT(*) FROM l1b_security WHERE corporation_id = ?", (unlisted_id,)
         ).fetchone()[0]
         == 0
     )
@@ -585,7 +585,7 @@ def test_corplist_ingest_happy_path(conn, tmp_path: Path) -> None:
     assert raw_path.read_bytes() == corplist_zip()
     row = conn.execute(
         "SELECT storage_codec, endpoint, vendor_status, request_json, payload_sha256"
-        " FROM raw_file WHERE id = ?",
+        " FROM l1a_raw_file WHERE id = ?",
         (int(result.raw_file_id),),
     ).fetchone()
     assert row[0] == "identity"
@@ -596,13 +596,13 @@ def test_corplist_ingest_happy_path(conn, tmp_path: Path) -> None:
     # normalization + run bookkeeping
     assert (
         conn.execute(
-            "SELECT outcome FROM normalization_run WHERE raw_file_id = ?",
+            "SELECT outcome FROM l1a_normalization_run WHERE raw_file_id = ?",
             (int(result.raw_file_id),),
         ).fetchone()[0]
         == "data"
     )
     assert (
-        conn.execute("SELECT outcome FROM ingestion_run WHERE kind = 'corplist'").fetchone()[0]
+        conn.execute("SELECT outcome FROM l1a_ingestion_run WHERE kind = 'corplist'").fetchone()[0]
         == "complete"
     )
     assert len(router.requests) == 1
@@ -617,9 +617,9 @@ def test_corplist_rerun_uses_cache_without_second_network_call(conn, tmp_path: P
     assert len(router.requests) == 1  # no second download
     assert second.from_cache is True
     assert second.raw_file_id == first.raw_file_id
-    assert conn.execute("SELECT COUNT(*) FROM corporation").fetchone()[0] == 3
+    assert conn.execute("SELECT COUNT(*) FROM l1b_corporation").fetchone()[0] == 3
     # only one budget call was ever reserved
-    assert conn.execute("SELECT reserved_calls FROM api_quota_day").fetchone()[0] == 1
+    assert conn.execute("SELECT reserved_calls FROM meta_api_quota_day").fetchone()[0] == 1
 
 
 def test_corplist_corrupt_zip_preserves_raw_and_records_error(conn, tmp_path: Path) -> None:
@@ -630,12 +630,12 @@ def test_corplist_corrupt_zip_preserves_raw_and_records_error(conn, tmp_path: Pa
         ingest_corplist(conn, client, store, settings, today=FIXED_DAY)
 
     # raw bytes preserved on disk and registered before the failure
-    raw_row = conn.execute("SELECT file_path, payload_sha256 FROM raw_file").fetchone()
+    raw_row = conn.execute("SELECT file_path, payload_sha256 FROM l1a_raw_file").fetchone()
     assert Path(raw_row[0]).read_bytes() == corrupt
     assert raw_row[1] == hashlib.sha256(corrupt).hexdigest()
-    assert conn.execute("SELECT outcome FROM normalization_run").fetchone()[0] == "error"
-    assert conn.execute("SELECT outcome FROM ingestion_run").fetchone()[0] == "failed"
-    assert conn.execute("SELECT COUNT(*) FROM corporation").fetchone()[0] == 0
+    assert conn.execute("SELECT outcome FROM l1a_normalization_run").fetchone()[0] == "error"
+    assert conn.execute("SELECT outcome FROM l1a_ingestion_run").fetchone()[0] == "failed"
+    assert conn.execute("SELECT COUNT(*) FROM l1b_corporation").fetchone()[0] == 0
 
 
 def test_corplist_vendor_020_aborts_without_raw(conn, tmp_path: Path) -> None:
@@ -644,8 +644,8 @@ def test_corplist_vendor_020_aborts_without_raw(conn, tmp_path: Path) -> None:
     with pytest.raises(QuotaExhausted):
         ingest_corplist(conn, client, store, settings, today=FIXED_DAY)
 
-    assert conn.execute("SELECT COUNT(*) FROM raw_file").fetchone()[0] == 0
-    assert conn.execute("SELECT outcome FROM ingestion_run").fetchone()[0] == "quota_exhausted"
+    assert conn.execute("SELECT COUNT(*) FROM l1a_raw_file").fetchone()[0] == 0
+    assert conn.execute("SELECT outcome FROM l1a_ingestion_run").fetchone()[0] == "quota_exhausted"
     assert len(router.requests) == 1
 
 
@@ -679,7 +679,7 @@ def test_company_ingest_loads_profiles_and_preserves_raw(conn, tmp_path: Path) -
     profiles = dict(
         conn.execute(
             "SELECT c.corp_code, p.corp_class || '|' || p.industry_code || '|' || p.fiscal_month"
-            " FROM corporation_profile p JOIN corporation c ON c.id = p.corporation_id"
+            " FROM l1b_corporation_profile p JOIN l1b_corporation c ON c.id = p.corporation_id"
         ).fetchall()
     )
     assert profiles == {"00126380": "Y|26499|12", "00164779": "K|26111|3"}
@@ -689,7 +689,7 @@ def test_company_ingest_loads_profiles_and_preserves_raw(conn, tmp_path: Path) -
         path = settings.l1_dart_company_dir / f"{corp_code}.json.gz"
         assert gzip.decompress(path.read_bytes()) == body
         row = conn.execute(
-            "SELECT payload_sha256, storage_codec, request_json FROM raw_file"
+            "SELECT payload_sha256, storage_codec, request_json FROM l1a_raw_file"
             " WHERE file_path = ?",
             (str(path),),
         ).fetchone()
@@ -698,9 +698,9 @@ def test_company_ingest_loads_profiles_and_preserves_raw(conn, tmp_path: Path) -
         assert API_KEY not in row[2]
 
     # budget consumed: one reserved call per fetched profile
-    assert conn.execute("SELECT reserved_calls FROM api_quota_day").fetchone()[0] == 2
+    assert conn.execute("SELECT reserved_calls FROM meta_api_quota_day").fetchone()[0] == 2
     assert (
-        conn.execute("SELECT outcome FROM ingestion_run WHERE kind = 'company'").fetchone()[0]
+        conn.execute("SELECT outcome FROM l1a_ingestion_run WHERE kind = 'company'").fetchone()[0]
         == "complete"
     )
     # key was injected on the wire exactly once per request
@@ -720,9 +720,9 @@ def test_company_rerun_uses_cache_without_new_network_calls(conn, tmp_path: Path
     assert first.fetched == 2 and first.cached == 0
     assert second.fetched == 0 and second.cached == 2
     assert second.profiles_upserted == 2  # idempotent re-normalization from stored bytes
-    assert conn.execute("SELECT COUNT(*) FROM corporation_profile").fetchone()[0] == 2
-    assert conn.execute("SELECT reserved_calls FROM api_quota_day").fetchone()[0] == 2
-    assert conn.execute("SELECT COUNT(*) FROM normalization_run").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM l1b_corporation_profile").fetchone()[0] == 2
+    assert conn.execute("SELECT reserved_calls FROM meta_api_quota_day").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM l1a_normalization_run").fetchone()[0] == 2
 
 
 def test_company_013_records_no_data_and_continues(conn, tmp_path: Path) -> None:
@@ -738,10 +738,10 @@ def test_company_013_records_no_data_and_continues(conn, tmp_path: Path) -> None
 
     assert result.no_data == 1 and result.profiles_upserted == 1
     assert result.quota_exhausted is False
-    assert conn.execute("SELECT COUNT(*) FROM corporation_profile").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM l1b_corporation_profile").fetchone()[0] == 1
     no_data_raw = conn.execute(
-        "SELECT n.outcome FROM normalization_run n"
-        " JOIN raw_file r ON r.id = n.raw_file_id WHERE r.vendor_status = '013'"
+        "SELECT n.outcome FROM l1a_normalization_run n"
+        " JOIN l1a_raw_file r ON r.id = n.raw_file_id WHERE r.vendor_status = '013'"
     ).fetchone()
     assert no_data_raw[0] == "no_data"
     # the 013 response itself is preserved (cached no_data for future runs)
@@ -753,7 +753,7 @@ def test_company_budget_exhaustion_blocks_before_any_network_call(conn, tmp_path
     settings = make_settings(tmp_path)
     seed_corporation(conn, "00126380", "삼성전자(주)", "005930")
     conn.execute(
-        "INSERT INTO api_quota_day (source, quota_date, reserved_calls, hard_limit)"
+        "INSERT INTO meta_api_quota_day (source, quota_date, reserved_calls, hard_limit)"
         " VALUES ('dart', '2026-07-30', 19500, 19500)"
     )
     conn.commit()
@@ -767,7 +767,7 @@ def test_company_budget_exhaustion_blocks_before_any_network_call(conn, tmp_path
     assert result.fetched == 0
     assert router.requests == []  # blocked BEFORE the network
     assert (
-        conn.execute("SELECT outcome FROM ingestion_run WHERE kind = 'company'").fetchone()[0]
+        conn.execute("SELECT outcome FROM l1a_ingestion_run WHERE kind = 'company'").fetchone()[0]
         == "quota_exhausted"
     )
 
@@ -785,7 +785,7 @@ def test_company_loop_stops_cleanly_when_budget_runs_out_mid_run(conn, tmp_path:
     assert len(router.requests) == 1
     assert router.requests[0].url.params["corp_code"] == "00126380"
     # partial progress preserved; a rerun would resume with the remaining corp
-    assert conn.execute("SELECT COUNT(*) FROM corporation_profile").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM l1b_corporation_profile").fetchone()[0] == 1
 
 
 def test_company_fatal_key_status_aborts_run(conn, tmp_path: Path) -> None:
@@ -799,7 +799,7 @@ def test_company_fatal_key_status_aborts_run(conn, tmp_path: Path) -> None:
 
     assert excinfo.value.status == "010"
     assert (
-        conn.execute("SELECT outcome FROM ingestion_run WHERE kind = 'company'").fetchone()[0]
+        conn.execute("SELECT outcome FROM l1a_ingestion_run WHERE kind = 'company'").fetchone()[0]
         == "failed"
     )
 
@@ -814,7 +814,7 @@ def test_company_nonfatal_vendor_error_skips_corp_and_continues(conn, tmp_path: 
 
     assert result.errors == 1 and result.profiles_upserted == 1
     assert result.quota_exhausted is False
-    assert conn.execute("SELECT COUNT(*) FROM corporation_profile").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM l1b_corporation_profile").fetchone()[0] == 1
 
 
 # ------------------------------------------------------ parser unit cases

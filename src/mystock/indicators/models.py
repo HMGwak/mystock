@@ -116,7 +116,7 @@ class IndicatorResult:
 
     ``value`` is set iff status == "ok"; missing data is never coerced to
     zero. ``evidence_ids`` are the receipt numbers of the input facts (Layer 1
-    provenance; the engine can join them to account_value ids at write time).
+    provenance; the engine can join them to l1b_account_value ids at write time).
     """
 
     subject: Subject

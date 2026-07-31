@@ -2,13 +2,13 @@
 
 Owns the concrete universe injected into ScorecardSpec.universe. The default
 universe is "listed common shares of non-financial corporations with a live
-market quote", built from L1 tables (security / corporation_profile /
-market_observation) - it never reads L2.
+market quote", built from L1 tables (security / l1b_corporation_profile /
+l1b_market_observation) - it never reads L2.
 
 Composition rules, each recording an explicit reason per exclusion:
 
 1. market: only KOSPI / KOSDAQ. Source is the FDR Market column stored on
-   security.market; when that is NULL the DART corporation_profile.corp_class
+   security.market; when that is NULL the DART l1b_corporation_profile.corp_class
    is the fallback (Y=유가증권 -> KOSPI, K=코스닥 -> KOSDAQ). Anything else
    (KONEX, 기타, unknown) is excluded.
 2. preferred shares excluded via an explicit rule table (classify_preferred):
@@ -16,10 +16,10 @@ Composition rules, each recording an explicit reason per exclusion:
    - FDR Dept column containing '우선주' (not persisted by v1 storage; the
      rule is applied by classify_preferred wherever dept text is available)
    - stock code last char in {5, 7, 9, K, L, M, N} -> suspected preferred
-3. securities absent from the latest market snapshot (no market_observation
+3. securities absent from the latest market snapshot (no l1b_market_observation
    row on the max trade_date) are presumed delisted/suspended -> excluded.
    With an empty snapshot table every security fails this rule.
-4. financial corporations (corporation_profile.industry_code KSIC division
+4. financial corporations (l1b_corporation_profile.industry_code KSIC division
    64-66: 금융업/보험업) are separated out of the default universe.
    PLACEHOLDER: a dedicated 'financial_basic' spec (bank/insurer-specific
    indicators instead of the industrial ratio catalog) is planned; until it
@@ -105,7 +105,7 @@ class Universe:
 def build_default_universe(conn: sqlite3.Connection) -> Universe:
     """Compose the default universe from L1 security/profile/snapshot tables."""
     latest_date_row = conn.execute(
-        "SELECT MAX(trade_date) FROM market_observation"
+        "SELECT MAX(trade_date) FROM l1b_market_observation"
     ).fetchone()
     latest_trade_date: str | None = latest_date_row[0] if latest_date_row else None
     quoted_security_ids: set[int] = set()
@@ -113,7 +113,7 @@ def build_default_universe(conn: sqlite3.Connection) -> Universe:
         quoted_security_ids = {
             row[0]
             for row in conn.execute(
-                "SELECT DISTINCT security_id FROM market_observation WHERE trade_date = ?",
+                "SELECT DISTINCT security_id FROM l1b_market_observation WHERE trade_date = ?",
                 (latest_trade_date,),
             ).fetchall()
         }
@@ -121,9 +121,9 @@ def build_default_universe(conn: sqlite3.Connection) -> Universe:
     rows = conn.execute(
         "SELECT c.id, p.corp_class, p.industry_code,"
         " s.id, s.stock_code, s.security_name, s.market"
-        " FROM corporation c"
-        " LEFT JOIN corporation_profile p ON p.corporation_id = c.id"
-        " LEFT JOIN security s ON s.corporation_id = c.id"
+        " FROM l1b_corporation c"
+        " LEFT JOIN l1b_corporation_profile p ON p.corporation_id = c.id"
+        " LEFT JOIN l1b_security s ON s.corporation_id = c.id"
         " ORDER BY c.id, s.id"
     ).fetchall()
 
@@ -215,7 +215,7 @@ def _security_exclusion_reason(
     if not quoted:
         return (
             "absent_from_latest_snapshot",
-            "no market_observation on the latest snapshot date"
+            "no l1b_market_observation on the latest snapshot date"
             " (presumed delisted/suspended, or snapshot not yet ingested)",
         )
     return None

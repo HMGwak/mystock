@@ -14,12 +14,12 @@ Implements plan todo 4:
 - Retries: only transport errors and HTTP 5xx, exponential backoff, at most
   ``max_retries`` total attempts. 013/020 are never retried - they are final
   vendor answers, not transient failures.
-- ``CallBudget``: persistent daily budget in ``api_quota_day`` keyed by KST
+- ``CallBudget``: persistent daily budget in ``meta_api_quota_day`` keyed by KST
   date; ``reserve`` raises ``QuotaExhausted`` BEFORE any network call.
 - ``RawFileStore``: preserves exact response bytes on disk (identity codec for
   the corpCode zip, gzip for JSON responses) with ``payload_sha256`` over the
   PRE-gzip original bytes. The file is fully written (tmp + os.replace) BEFORE
-  the raw_file row is committed. Rows are written only for envelope-valid
+  the l1a_raw_file row is committed. Rows are written only for envelope-valid
   responses (000/013), so the cache can never serve an error page.
 - ``ingest_corplist`` / ``ingest_company_profiles``: sequential (no parallel
   HTTP), resumable via the request_fingerprint cache - a cached raw is
@@ -361,7 +361,7 @@ class DartClient:
 
 
 class CallBudget:
-    """Persistent daily call budget backed by api_quota_day (KST dates).
+    """Persistent daily call budget backed by meta_api_quota_day (KST dates).
 
     ``reserve`` commits immediately so a crash never under-counts spent calls
     (over-counting on crash is acceptable; under-counting risks the vendor ban).
@@ -390,7 +390,7 @@ class CallBudget:
             raise ValueError("calls must be >= 1")
         quota_date = self._today().isoformat()
         row = self._conn.execute(
-            "SELECT reserved_calls, hard_limit FROM api_quota_day"
+            "SELECT reserved_calls, hard_limit FROM meta_api_quota_day"
             " WHERE source = ? AND quota_date = ?",
             (self._source, quota_date),
         ).fetchone()
@@ -405,7 +405,7 @@ class CallBudget:
             )
         with self._conn:
             self._conn.execute(
-                "INSERT INTO api_quota_day (source, quota_date, reserved_calls, hard_limit)"
+                "INSERT INTO meta_api_quota_day (source, quota_date, reserved_calls, hard_limit)"
                 " VALUES (?, ?, ?, ?)"
                 " ON CONFLICT(source, quota_date) DO UPDATE SET"
                 " reserved_calls = reserved_calls + excluded.reserved_calls",
@@ -416,7 +416,7 @@ class CallBudget:
     def remaining(self) -> int:
         """Calls still reservable today (full budget if nothing reserved yet)."""
         row = self._conn.execute(
-            "SELECT reserved_calls, hard_limit FROM api_quota_day"
+            "SELECT reserved_calls, hard_limit FROM meta_api_quota_day"
             " WHERE source = ? AND quota_date = ?",
             (self._source, self._today().isoformat()),
         ).fetchone()
@@ -436,10 +436,10 @@ class StoredRawFile:
 
 
 class RawFileStore:
-    """Writes response bytes to disk and registers them in raw_file.
+    """Writes response bytes to disk and registers them in l1a_raw_file.
 
     Atomicity rule: the payload file is fully written (tmp file + os.replace)
-    BEFORE the raw_file row is inserted and committed, so a registered raw is
+    BEFORE the l1a_raw_file row is inserted and committed, so a registered raw is
     never a partial file and a crash leaves at worst an unreferenced file.
     """
 
@@ -464,7 +464,7 @@ class RawFileStore:
         """
         sql = (
             "SELECT id, file_path, payload_sha256, vendor_status, storage_codec,"
-            " request_fingerprint FROM raw_file"
+            " request_fingerprint FROM l1a_raw_file"
             " WHERE source = ? AND endpoint = ? AND request_fingerprint = ?"
         )
         args: list[str] = [source, endpoint, fingerprint]
@@ -497,7 +497,7 @@ class RawFileStore:
         codec: StorageCodec,
         revision_token: str | None = None,
     ) -> StoredRawFile:
-        """Write payload bytes (codec applied), then commit the raw_file row."""
+        """Write payload bytes (codec applied), then commit the l1a_raw_file row."""
         body = payload.body
         digest = hashlib.sha256(body).hexdigest()
         on_disk = body if codec == "identity" else gzip.compress(body, compresslevel=9, mtime=0)
@@ -510,7 +510,7 @@ class RawFileStore:
         request_json = json.dumps(dict(params), ensure_ascii=False, sort_keys=True)
         with self._conn:
             cursor = self._conn.execute(
-                "INSERT INTO raw_file ("
+                "INSERT INTO l1a_raw_file ("
                 " ingestion_run_id, source, endpoint, request_fingerprint, revision_token,"
                 " request_json, requested_at, received_at, http_status, vendor_status,"
                 " vendor_message, storage_codec, file_path, payload_sha256"
@@ -590,7 +590,7 @@ class CompanyIngestResult:
 def _begin_run(conn: sqlite3.Connection, source: str, kind: str) -> int:
     with conn:
         cursor = conn.execute(
-            "INSERT INTO ingestion_run (source, kind, started_at) VALUES (?, ?, ?)",
+            "INSERT INTO l1a_ingestion_run (source, kind, started_at) VALUES (?, ?, ?)",
             (source, kind, _utcnow()),
         )
     return cursor.lastrowid or 0
@@ -604,7 +604,8 @@ def _finish_run(
     )
     with conn:
         conn.execute(
-            "UPDATE ingestion_run SET finished_at = ?, outcome = ?, detail_json = ? WHERE id = ?",
+            "UPDATE l1a_ingestion_run SET finished_at = ?, outcome = ?, detail_json = ?"
+            " WHERE id = ?",
             (_utcnow(), outcome, detail_json, run_id),
         )
 
@@ -616,13 +617,13 @@ def _record_normalization(
     outcome: str,
     detail: Mapping[str, object] | None = None,
 ) -> None:
-    """Append a normalization_run; idempotent per (raw_file_id, normalizer_version)."""
+    """Append a l1a_normalization_run; idempotent per (raw_file_id, normalizer_version)."""
     detail_json = (
         json.dumps(dict(detail), ensure_ascii=False, sort_keys=True) if detail is not None else None
     )
     with conn:
         conn.execute(
-            "INSERT OR IGNORE INTO normalization_run ("
+            "INSERT OR IGNORE INTO l1a_normalization_run ("
             " raw_file_id, normalizer_version, outcome, detail_json, started_at, finished_at"
             " ) VALUES (?, ?, ?, ?, ?, ?)",
             (int(raw_file_id), normalizer, outcome, detail_json, _utcnow(), _utcnow()),
@@ -704,7 +705,7 @@ def ingest_corplist(
     A cached raw for the identical request (same fingerprint) is re-normalized
     from stored bytes without a network call or budget spend; pass force=True
     to refresh. On a corrupt zip the raw file stays on disk and the failure is
-    recorded (normalization_run outcome='error', run outcome='failed').
+    recorded (l1a_normalization_run outcome='error', run outcome='failed').
     """
     run_id = _begin_run(conn, "dart", "corplist")
     budget = CallBudget(
@@ -750,17 +751,17 @@ def ingest_corplist(
     with conn:
         for entry in entries:
             conn.execute(
-                "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)"
+                "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)"
                 " ON CONFLICT(corp_code) DO UPDATE SET corp_name = excluded.corp_name",
                 (entry.corp_code, entry.corp_name, now),
             )
             corporation_id = conn.execute(
-                "SELECT id FROM corporation WHERE corp_code = ?", (entry.corp_code,)
+                "SELECT id FROM l1b_corporation WHERE corp_code = ?", (entry.corp_code,)
             ).fetchone()[0]
             if entry.stock_code is None:
                 continue  # non-listed reporter: corporation only, no security row
             conn.execute(
-                "INSERT INTO security (corporation_id, stock_code, security_name, created_at)"
+                "INSERT INTO l1b_security (corporation_id, stock_code, security_name, created_at)"
                 " VALUES (?, ?, ?, ?)"
                 " ON CONFLICT(stock_code) DO UPDATE SET"
                 " corporation_id = excluded.corporation_id,"
@@ -865,7 +866,7 @@ def ingest_company_profiles(
             continue
         with conn:
             conn.execute(
-                "INSERT INTO corporation_profile ("
+                "INSERT INTO l1b_corporation_profile ("
                 " corporation_id, corp_class, industry_code, fiscal_month, updated_at"
                 " ) VALUES (?, ?, ?, ?, ?)"
                 " ON CONFLICT(corporation_id) DO UPDATE SET"
@@ -908,8 +909,8 @@ def _corporations_with_stock(
     conn: sqlite3.Connection, corp_codes: list[str] | None
 ) -> list[tuple[int, str]]:
     sql = (
-        "SELECT DISTINCT c.id, c.corp_code FROM corporation c"
-        " JOIN security s ON s.corporation_id = c.id"
+        "SELECT DISTINCT c.id, c.corp_code FROM l1b_corporation c"
+        " JOIN l1b_security s ON s.corporation_id = c.id"
     )
     args: list[str] = []
     if corp_codes:
@@ -1088,7 +1089,7 @@ def _find_amendment_target(
     guessed. Returns None when there is no candidate.
     """
     rows = conn.execute(
-        "SELECT receipt_no, report_name, accepted_at FROM filing WHERE corporation_id = ?",
+        "SELECT receipt_no, report_name, accepted_at FROM l1b_filing WHERE corporation_id = ?",
         (corporation_id,),
     ).fetchall()
     best: tuple[str, str] | None = None  # (receipt_no, accepted_at)
@@ -1109,13 +1110,13 @@ def latest_filing_revision_token(
     """Newest receipt_no registered for a (corp, year, reprt) slot.
 
     Downstream financial ingestion passes this as the revision_token of both
-    its cache lookup and its raw_file rows: a newly discovered amendment
+    its cache lookup and its l1a_raw_file rows: a newly discovered amendment
     changes the token, so a cached raw stored under the old receipt no longer
     matches and is bypassed (append-only; originals are never overwritten).
     """
     row = conn.execute(
-        "SELECT f.receipt_no FROM filing f"
-        " JOIN corporation c ON c.id = f.corporation_id"
+        "SELECT f.receipt_no FROM l1b_filing f"
+        " JOIN l1b_corporation c ON c.id = f.corporation_id"
         " WHERE c.corp_code = ? AND f.business_year = ? AND f.report_code = ?"
         " ORDER BY f.accepted_at DESC, f.receipt_no DESC LIMIT 1",
         (corp_code, business_year, report_code),
@@ -1248,13 +1249,13 @@ def discover_filings(
                     continue
                 report_code, business_year = classified
                 corp_row = conn.execute(
-                    "SELECT id FROM corporation WHERE corp_code = ?", (entry.corp_code,)
+                    "SELECT id FROM l1b_corporation WHERE corp_code = ?", (entry.corp_code,)
                 ).fetchone()
                 if corp_row is None:
                     unknown_corp += 1
                     continue
                 known = conn.execute(
-                    "SELECT 1 FROM filing WHERE receipt_no = ?", (entry.rcept_no,)
+                    "SELECT 1 FROM l1b_filing WHERE receipt_no = ?", (entry.rcept_no,)
                 ).fetchone()
                 if known is not None:
                     already_known += 1
@@ -1265,7 +1266,7 @@ def discover_filings(
                     else None
                 )
                 conn.execute(
-                    "INSERT INTO filing ("
+                    "INSERT INTO l1b_filing ("
                     " corporation_id, receipt_no, business_year, report_code, report_name,"
                     " accepted_at, is_amendment, amends_receipt_no, created_at"
                     " ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

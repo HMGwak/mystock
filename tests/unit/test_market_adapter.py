@@ -232,7 +232,7 @@ def test_persist_fetch_writes_gzip_and_raw_file_row(db_conn, tmp_path: Path) -> 
 
     row = db_conn.execute(
         "SELECT source, endpoint, request_fingerprint, storage_codec, file_path,"
-        " payload_sha256, http_status FROM raw_file WHERE id = ?",
+        " payload_sha256, http_status FROM l1a_raw_file WHERE id = ?",
         (raw_id,),
     ).fetchone()
     assert row == (
@@ -245,8 +245,8 @@ def test_persist_fetch_writes_gzip_and_raw_file_row(db_conn, tmp_path: Path) -> 
         200,
     )
     run = db_conn.execute(
-        "SELECT source, kind, outcome FROM ingestion_run WHERE id ="
-        " (SELECT ingestion_run_id FROM raw_file WHERE id = ?)",
+        "SELECT source, kind, outcome FROM l1a_ingestion_run WHERE id ="
+        " (SELECT ingestion_run_id FROM l1a_raw_file WHERE id = ?)",
         (raw_id,),
     ).fetchone()
     assert run == ("market", "snapshot", "complete")
@@ -258,8 +258,8 @@ def test_persist_fetch_db_failure_removes_file(db_conn, tmp_path: Path) -> None:
     blocker.write_text("not a dir", encoding="utf-8")  # mkdir will fail
     with pytest.raises(OSError):
         persist_fetch(db_conn, fetch, file_path=blocker / "x.csv.gz", kind="snapshot")
-    assert db_conn.execute("SELECT COUNT(*) FROM raw_file").fetchone()[0] == 0
-    assert db_conn.execute("SELECT COUNT(*) FROM ingestion_run").fetchone()[0] == 0
+    assert db_conn.execute("SELECT COUNT(*) FROM l1a_raw_file").fetchone()[0] == 0
+    assert db_conn.execute("SELECT COUNT(*) FROM l1a_ingestion_run").fetchone()[0] == 0
 
 
 def test_ingest_snapshot_end_to_end(db_conn, monkeypatch, tmp_path: Path) -> None:
@@ -270,9 +270,9 @@ def test_ingest_snapshot_end_to_end(db_conn, monkeypatch, tmp_path: Path) -> Non
     path = tmp_path / "snapshots" / "marcap_2026-07-29.csv.gz"
     assert path.exists()
     row = db_conn.execute(
-        "SELECT raw_file.file_path, ingestion_run.kind FROM raw_file"
-        " JOIN ingestion_run ON ingestion_run.id = raw_file.ingestion_run_id"
-        " WHERE raw_file.id = ?",
+        "SELECT l1a_raw_file.file_path, l1a_ingestion_run.kind FROM l1a_raw_file"
+        " JOIN l1a_ingestion_run ON l1a_ingestion_run.id = l1a_raw_file.ingestion_run_id"
+        " WHERE l1a_raw_file.id = ?",
         (raw_id,),
     ).fetchone()
     assert row == (str(path), "snapshot")
@@ -287,8 +287,9 @@ def test_ingest_ohlcv_end_to_end(db_conn, monkeypatch, tmp_path: Path) -> None:
     assert path.exists()
     assert gzip.decompress(path.read_bytes()).decode("utf-8").splitlines()[0].startswith("Date,")
     kind = db_conn.execute(
-        "SELECT kind FROM ingestion_run JOIN raw_file ON ingestion_run.id = ingestion_run_id"
-        " WHERE raw_file.id = ?",
+        "SELECT kind FROM l1a_ingestion_run"
+        " JOIN l1a_raw_file ON l1a_ingestion_run.id = ingestion_run_id"
+        " WHERE l1a_raw_file.id = ?",
         (raw_id,),
     ).fetchone()[0]
     assert kind == "ohlcv"
@@ -308,7 +309,7 @@ def test_ingest_ohlcv_source_error_persists_nothing(db_conn, monkeypatch, tmp_pa
             date(2026, 7, 1),
             date(2026, 7, 29),
         )
-    assert db_conn.execute("SELECT COUNT(*) FROM raw_file").fetchone()[0] == 0
+    assert db_conn.execute("SELECT COUNT(*) FROM l1a_raw_file").fetchone()[0] == 0
     assert list((tmp_path / "ohlcv").glob("*.csv.gz")) == []
 
 

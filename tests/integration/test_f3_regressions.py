@@ -103,7 +103,7 @@ def db_conn(tmp_path: Path):
     conn = connect(tmp_path / "db" / "mystock.db")
     migrate(conn)
     conn.execute(
-        "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+        "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
         (CORP_CODE, "테스트기업", "2026-07-30T00:00:00.000Z"),
     )
     conn.commit()
@@ -145,7 +145,7 @@ def test_ingest_persists_accepted_at(db_conn: sqlite3.Connection, tmp_path: Path
     _ingest_slot(db_conn, tmp_path, "11011", _report_payload("11011", "20270331000001", Decimal(1)))
 
     row = db_conn.execute(
-        "SELECT accepted_at FROM filing WHERE receipt_no = '20270331000001'"
+        "SELECT accepted_at FROM l1b_filing WHERE receipt_no = '20270331000001'"
     ).fetchone()
     assert row is not None
     assert row[0] == "20270331"  # rcept_no date prefix, matching the discovery path
@@ -163,8 +163,8 @@ def test_multi_report_year_balance_sheet_ratios_ok(
     labels = {
         row[0]: row[1]
         for row in db_conn.execute(
-            "SELECT f.report_code, rp.period_end FROM report_period rp"
-            " JOIN filing f ON f.id = rp.filing_id"
+            "SELECT f.report_code, rp.period_end FROM l1b_report_period rp"
+            " JOIN l1b_filing f ON f.id = rp.filing_id"
             " WHERE rp.statement_kind = 'BS' AND rp.source_column = 'thstrm_amount'"
         ).fetchall()
     }
@@ -178,16 +178,16 @@ def test_multi_report_year_balance_sheet_ratios_ok(
     )
     run_id = recompute_indicators(db_conn, snapshot)
 
-    run = db_conn.execute("SELECT status FROM compute_run WHERE id = ?", (run_id,)).fetchone()
+    run = db_conn.execute("SELECT status FROM l2_compute_run WHERE id = ?", (run_id,)).fetchone()
     assert run[0] == "complete"
     conflicts = db_conn.execute(
-        "SELECT COUNT(*) FROM indicator_value WHERE reason_code = 'conflicting_values'"
+        "SELECT COUNT(*) FROM l2_indicator_value WHERE reason_code = 'conflicting_values'"
     ).fetchone()[0]
     assert conflicts == 0
     ratios = {
         row[0]: (row[1], row[2])
         for row in db_conn.execute(
-            "SELECT indicator_code, status, value_text FROM indicator_value"
+            "SELECT indicator_code, status, value_text FROM l2_indicator_value"
             " WHERE indicator_code IN ('debt_to_equity_ratio', 'current_ratio',"
             " 'return_on_equity', 'asset_turnover_ratio')"
         ).fetchall()
@@ -207,24 +207,24 @@ def test_multi_report_year_balance_sheet_ratios_ok(
 def test_zero_ok_run_is_a_loud_failure(db_conn: sqlite3.Connection) -> None:
     """Guard: eligible facts but zero ok values -> failed run, not complete."""
     corp_id = db_conn.execute(
-        "SELECT id FROM corporation WHERE corp_code = ?", (CORP_CODE,)
+        "SELECT id FROM l1b_corporation WHERE corp_code = ?", (CORP_CODE,)
     ).fetchone()[0]
     filing_id = db_conn.execute(
-        "INSERT INTO filing (corporation_id, receipt_no, business_year, report_code,"
+        "INSERT INTO l1b_filing (corporation_id, receipt_no, business_year, report_code,"
         " statement_scope, accepted_at, created_at)"
         " VALUES (?, '20260302000099', '2025', '11011', 'CFS', '20260302',"
         " '2026-03-02T00:00:00.000Z')",
         (corp_id,),
     ).lastrowid
     period_id = db_conn.execute(
-        "INSERT INTO report_period (filing_id, statement_kind, source_column,"
+        "INSERT INTO l1b_report_period (filing_id, statement_kind, source_column,"
         " period_role, value_semantics, period_start, period_end, duration_days)"
         " VALUES (?, 'BS', 'thstrm_amount', 'current', 'instant', NULL, '2025', NULL)",
         (filing_id,),
     ).lastrowid
     # Inventory alone feeds no ratio: every definition must report missing.
     db_conn.execute(
-        "INSERT INTO account_value (report_period_id, row_ordinal, statement_scope,"
+        "INSERT INTO l1b_account_value (report_period_id, row_ordinal, statement_scope,"
         " source_account_id, account_name, amount_text, currency, unit_multiplier)"
         " VALUES (?, 1, 'CFS', 'ifrs-full_Inventories', '재고자산', '1000', 'KRW', 1)",
         (period_id,),
@@ -238,11 +238,11 @@ def test_zero_ok_run_is_a_loud_failure(db_conn: sqlite3.Connection) -> None:
     run_id = recompute_indicators(db_conn, snapshot)
 
     status, detail = db_conn.execute(
-        "SELECT status, detail_json FROM compute_run WHERE id = ?", (run_id,)
+        "SELECT status, detail_json FROM l2_compute_run WHERE id = ?", (run_id,)
     ).fetchone()
     assert status == "failed"
     assert "zero_ok_values" in detail
     rows = db_conn.execute(
-        "SELECT COUNT(*) FROM indicator_value WHERE compute_run_id = ?", (run_id,)
+        "SELECT COUNT(*) FROM l2_indicator_value WHERE compute_run_id = ?", (run_id,)
     ).fetchone()[0]
     assert rows == 0

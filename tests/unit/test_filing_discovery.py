@@ -79,12 +79,12 @@ def conn(tmp_path: Path) -> sqlite3.Connection:
 
 def seed_corporation(conn: sqlite3.Connection, corp_code: str, corp_name: str) -> int:
     conn.execute(
-        "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+        "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
         (corp_code, corp_name, "2026-07-30T00:00:00.000Z"),
     )
     conn.commit()
     return conn.execute(
-        "SELECT id FROM corporation WHERE corp_code = ?", (corp_code,)
+        "SELECT id FROM l1b_corporation WHERE corp_code = ?", (corp_code,)
     ).fetchone()[0]
 
 
@@ -152,7 +152,7 @@ def run_discovery(conn, tmp_path: Path, router: Router, **kwargs):
 def filing_by_receipt(conn: sqlite3.Connection, receipt_no: str):
     return conn.execute(
         "SELECT receipt_no, business_year, report_code, report_name, accepted_at,"
-        " is_amendment, amends_receipt_no FROM filing WHERE receipt_no = ?",
+        " is_amendment, amends_receipt_no FROM l1b_filing WHERE receipt_no = ?",
         (receipt_no,),
     ).fetchone()
 
@@ -223,7 +223,7 @@ def test_multi_page_window_is_paginated_fully(conn, tmp_path: Path) -> None:
     assert result.pages_fetched == 2
     assert result.rows_seen == 101
     assert len(result.new_filings) == 101
-    assert conn.execute("SELECT COUNT(*) FROM filing").fetchone()[0] == 101
+    assert conn.execute("SELECT COUNT(*) FROM l1b_filing").fetchone()[0] == 101
     requested_pages = [r.url.params["page_no"] for r in router.requests]
     assert requested_pages == ["1", "2"]
     for request in router.requests:
@@ -353,7 +353,7 @@ def test_registration_derives_report_code_and_business_year(conn, tmp_path: Path
 
     slots = dict(
         conn.execute(
-            "SELECT receipt_no, report_code || '/' || business_year FROM filing"
+            "SELECT receipt_no, report_code || '/' || business_year FROM l1b_filing"
         ).fetchall()
     )
     assert slots == {
@@ -389,9 +389,9 @@ def test_second_discovery_run_returns_nothing_new(conn, tmp_path: Path) -> None:
     assert len(first.new_filings) == 2
     assert second.new_filings == ()  # stale state: nothing new to report
     assert second.already_known == 2
-    assert conn.execute("SELECT COUNT(*) FROM filing").fetchone()[0] == 2  # no duplicates
+    assert conn.execute("SELECT COUNT(*) FROM l1b_filing").fetchone()[0] == 2  # no duplicates
     outcomes = conn.execute(
-        "SELECT outcome FROM ingestion_run WHERE kind = 'filings' ORDER BY id"
+        "SELECT outcome FROM l1a_ingestion_run WHERE kind = 'filings' ORDER BY id"
     ).fetchall()
     assert outcomes == [("complete",), ("complete",)]
 
@@ -407,7 +407,7 @@ def test_duplicate_rcept_no_in_payload_is_deduped(conn, tmp_path: Path) -> None:
 
     assert result.duplicates_in_payload == 1
     assert len(result.new_filings) == 1
-    assert conn.execute("SELECT COUNT(*) FROM filing").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM l1b_filing").fetchone()[0] == 1
 
 
 def test_malformed_rows_do_not_fail_the_run(conn, tmp_path: Path) -> None:
@@ -425,7 +425,7 @@ def test_malformed_rows_do_not_fail_the_run(conn, tmp_path: Path) -> None:
 
     assert result.skipped_malformed == 2
     assert len(result.new_filings) == 1
-    assert conn.execute("SELECT COUNT(*) FROM filing").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM l1b_filing").fetchone()[0] == 1
 
 
 def test_non_periodic_reports_are_skipped(conn, tmp_path: Path) -> None:
@@ -443,7 +443,7 @@ def test_non_periodic_reports_are_skipped(conn, tmp_path: Path) -> None:
 
     assert result.skipped_non_periodic == 2
     assert len(result.new_filings) == 1
-    assert conn.execute("SELECT report_code FROM filing").fetchone()[0] == "11011"
+    assert conn.execute("SELECT report_code FROM l1b_filing").fetchone()[0] == "11011"
 
 
 def test_unknown_corporation_is_skipped(conn, tmp_path: Path) -> None:
@@ -460,7 +460,7 @@ def test_unknown_corporation_is_skipped(conn, tmp_path: Path) -> None:
 
     assert result.skipped_unknown_corp == 1
     assert [filing.corp_code for filing in result.new_filings] == [CORP]
-    assert conn.execute("SELECT COUNT(*) FROM filing").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM l1b_filing").fetchone()[0] == 1
 
 
 def test_multiple_corporations_link_independently(conn, tmp_path: Path) -> None:
@@ -507,7 +507,7 @@ def test_list_raws_are_preserved_with_page_revision_token(conn, tmp_path: Path) 
 
     raw = conn.execute(
         "SELECT file_path, storage_codec, payload_sha256, revision_token, request_json,"
-        " vendor_status FROM raw_file WHERE endpoint = 'list.json'"
+        " vendor_status FROM l1a_raw_file WHERE endpoint = 'list.json'"
     ).fetchone()
     path = Path(raw[0])
     assert path.parent == settings.l1_dart_filings_dir
@@ -520,8 +520,8 @@ def test_list_raws_are_preserved_with_page_revision_token(conn, tmp_path: Path) 
     assert raw[5] == "000"
     # normalization bookkeeping
     outcome = conn.execute(
-        "SELECT outcome FROM normalization_run WHERE raw_file_id ="
-        " (SELECT id FROM raw_file WHERE endpoint = 'list.json')"
+        "SELECT outcome FROM l1a_normalization_run WHERE raw_file_id ="
+        " (SELECT id FROM l1a_raw_file WHERE endpoint = 'list.json')"
     ).fetchone()
     assert outcome[0] == "data"
 
@@ -536,7 +536,7 @@ def test_new_amendment_changes_revision_token_and_bypasses_cache(
     settings = make_settings(tmp_path)
     store = RawFileStore(conn)
     conn.execute(
-        "INSERT INTO ingestion_run (source, kind, started_at)"
+        "INSERT INTO l1a_ingestion_run (source, kind, started_at)"
         " VALUES ('dart', 'financials', '2026-07-30T00:00:00.000Z')"
     )
     conn.commit()
@@ -620,6 +620,6 @@ def test_quota_exhaustion_stops_discovery_cleanly(conn, tmp_path: Path) -> None:
     assert result.pages_fetched == 1
     assert len(router.requests) == 1  # blocked BEFORE the second network call
     outcome = conn.execute(
-        "SELECT outcome FROM ingestion_run WHERE kind = 'filings'"
+        "SELECT outcome FROM l1a_ingestion_run WHERE kind = 'filings'"
     ).fetchone()
     assert outcome[0] == "quota_exhausted"

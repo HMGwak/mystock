@@ -1,7 +1,7 @@
 """Unit coverage for universe composition rules (plan todo 15).
 
-Fixture DB is built with direct SQL inserts into corporation /
-corporation_profile / security / market_observation - the builder reads L1
+Fixture DB is built with direct SQL inserts into l1b_corporation /
+l1b_corporation_profile / security / l1b_market_observation - the builder reads L1
 only, so L1 fixtures are the honest boundary.
 
 Scenarios:
@@ -13,7 +13,7 @@ Scenarios:
 - every exclusion carries an explicit reason (no implicit drops)
 - malformed input: missing Name/Dept fields, empty snapshot table
 - run_screen integration: a financial corp never appears as passed in the
-  default_balanced export, and its screen_result records the reason
+  default_balanced export, and its l2_screen_result records the reason
 """
 
 import json
@@ -53,12 +53,12 @@ def _add_corp(
     industry_code: str | None = "26111",
 ) -> int:
     cursor = conn.execute(
-        "INSERT INTO corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
+        "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
         (f"{abs(hash(name)) % 10**8:08d}", name, TS),
     )
     corp_id = int(cursor.lastrowid)
     conn.execute(
-        "INSERT INTO corporation_profile (corporation_id, corp_class, industry_code,"
+        "INSERT INTO l1b_corporation_profile (corporation_id, corp_class, industry_code,"
         " fiscal_month, updated_at) VALUES (?, ?, ?, 12, ?)",
         (corp_id, corp_class, industry_code, TS),
     )
@@ -75,13 +75,13 @@ def _add_security(
     snapshot_date: str | None = SNAPSHOT_DATE,
 ) -> None:
     cursor = conn.execute(
-        "INSERT INTO security (corporation_id, stock_code, security_name, market,"
+        "INSERT INTO l1b_security (corporation_id, stock_code, security_name, market,"
         " created_at) VALUES (?, ?, ?, ?, ?)",
         (corp_id, stock_code, name, market, TS),
     )
     if snapshot_date is not None:
         conn.execute(
-            "INSERT INTO market_observation (security_id, trade_date, close_text,"
+            "INSERT INTO l1b_market_observation (security_id, trade_date, close_text,"
             " market_cap_text, listed_shares_text, currency, observed_at)"
             " VALUES (?, ?, '1000', NULL, NULL, 'KRW', ?)",
             (int(cursor.lastrowid), snapshot_date, TS),
@@ -265,7 +265,7 @@ def test_every_exclusion_has_a_reason(db_conn: sqlite3.Connection) -> None:
     universe = build_default_universe(db_conn)
     excluded_corps = {e.corporation_id for e in universe.exclusions}
     all_corps = {
-        row[0] for row in db_conn.execute("SELECT id FROM corporation").fetchall()
+        row[0] for row in db_conn.execute("SELECT id FROM l1b_corporation").fetchall()
     }
     # Every corporation is either included or has at least one recorded reason.
     assert excluded_corps | set(universe.included) == all_corps
@@ -280,7 +280,7 @@ def test_every_exclusion_has_a_reason(db_conn: sqlite3.Connection) -> None:
 
 def _add_indicator_run(conn: sqlite3.Connection, corp_ids: list[int]) -> None:
     cursor = conn.execute(
-        "INSERT INTO compute_run (available_as_of, ingested_through, formula_set_version,"
+        "INSERT INTO l2_compute_run (available_as_of, ingested_through, formula_set_version,"
         " account_map_version, selection_policy_json, input_fingerprint, status,"
         " detail_json, started_at, finished_at)"
         " VALUES (?, ?, '1', '1', '{}', ?, 'complete', NULL, ?, ?)",
@@ -299,7 +299,7 @@ def _add_indicator_run(conn: sqlite3.Connection, corp_ids: list[int]) -> None:
     for corp_id in corp_ids:
         for code, value in passing.items():
             conn.execute(
-                "INSERT INTO indicator_value (compute_run_id, subject_kind, subject_id,"
+                "INSERT INTO l2_indicator_value (compute_run_id, subject_kind, subject_id,"
                 " indicator_code, basis, value_text, status, reason_code, input_refs_json,"
                 " created_at) VALUES (?, 'corporation', ?, ?, 'annual', ?, 'ok', NULL,"
                 " '[]', ?)",
@@ -317,7 +317,7 @@ def test_financial_corp_never_passes_default_export(db_conn: sqlite3.Connection)
 
     screen_run_id = run_screen(db_conn, DEFAULT_BALANCED)
     rows = db_conn.execute(
-        "SELECT corporation_id, passed, rank, details_json FROM screen_result"
+        "SELECT corporation_id, passed, rank, details_json FROM l2_screen_result"
         " WHERE screen_run_id = ?",
         (screen_run_id,),
     ).fetchall()

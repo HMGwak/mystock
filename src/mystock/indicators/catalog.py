@@ -1,7 +1,7 @@
 """Indicator catalog assembly: explicit static imports of the 21 modules.
 
 ONE formula set: every DEFINITION shares FORMULA_SET_VERSION "1" and the
-annual basis; catalogs A and B are published together per compute_run. NO
+annual basis; catalogs A and B are published together per l2_compute_run. NO
 dynamic file scanning or importlib anywhere - the list below IS the catalog.
 
 L2a ("statements"): indicators derived purely from parsed financial
