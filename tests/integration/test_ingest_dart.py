@@ -14,7 +14,7 @@ from mystock.config import Settings
 from mystock.ingestion.dart import DartClient, RawFileStore, ingest_dart_report
 from mystock.ingestion.dart.normalize import FinancialNormalizeError
 from mystock.storage.database import connect
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 API_KEY = "integration-test-key-not-real"
 CORP_CODE = "00126380"
@@ -69,7 +69,7 @@ def _seed_corporation(conn: sqlite3.Connection) -> None:
 @pytest.fixture
 def db_conn(tmp_path: Path):
     conn = connect(tmp_path / "db" / "mystock.db")
-    migrate(conn)
+    apply_schema(conn)
     _seed_corporation(conn)
     yield conn
     conn.close()

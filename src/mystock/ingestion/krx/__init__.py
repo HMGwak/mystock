@@ -6,22 +6,23 @@ from mystock.ingestion.krx.client import (
     KrxAuthError,
     KrxFetch,
     KrxOpenApiClient,
-    request_fingerprint,
-)
-from mystock.ingestion.krx.normalize import NORMALIZER_VERSION, normalize_krx_bydd
-from mystock.ingestion.krx.repository import (
     ingested_fingerprints,
     krx_file_path,
     persist_krx_fetch,
+    request_fingerprint,
 )
+from mystock.ingestion.krx.collector import KrxBackfillResult, backfill_bydd
+from mystock.ingestion.krx.normalize import NORMALIZER_VERSION, normalize_krx_bydd
 
 __all__ = (
     "MARKETS",
     "NORMALIZER_VERSION",
     "KrxApiError",
     "KrxAuthError",
+    "KrxBackfillResult",
     "KrxFetch",
     "KrxOpenApiClient",
+    "backfill_bydd",
     "ingested_fingerprints",
     "krx_file_path",
     "normalize_krx_bydd",

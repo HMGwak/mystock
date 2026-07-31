@@ -52,7 +52,7 @@ from mystock.screening.scorecards import DEFAULT_BALANCED
 from mystock.screening.service import run_screen
 from mystock.screening.universe import classify_preferred
 from mystock.storage.database import connect
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "raw"
 SAMSUNG_FIXTURE = FIXTURES / "dart_fnltt_e2e_samsung_like_11011.json"
@@ -103,9 +103,11 @@ def _seed_corporation(
         (corp_id, stock_code, name, "2026-07-30T00:00:00.000Z"),
     )
     conn.execute(
-        "INSERT INTO l1b_market_observation (security_id, trade_date, close_text,"
-        " market_cap_text, listed_shares_text, currency, observed_at)"
-        " VALUES (?, ?, '53000', ?, '6000000', 'KRW', ?)",
+        "INSERT INTO l1b_price_daily (security_id, trade_date, open_text, high_text,"
+        " low_text, close_text, volume_text, amount_text, marcap_text,"
+        " listed_shares_text, source, first_ingested_at)"
+        " VALUES (?, ?, NULL, NULL, NULL, '53000', NULL, NULL, ?, '6000000',"
+        " 'krx', ?)",
         (int(sec_cursor.lastrowid), TRADE_DATE, market_cap, "2026-07-30T00:00:00.000Z"),
     )
     return corp_id
@@ -129,7 +131,7 @@ def e2e_db(tmp_path: Path):
     """Ingest both fixture corps into a tmp DB; yield (conn, settings, corp ids)."""
     settings = _settings(tmp_path)
     conn = connect(settings.db_path)
-    migrate(conn)
+    apply_schema(conn)
     samsung_id = _seed_corporation(
         conn, SAMSUNG_CORP, "삼성유사전자", "005930", "26111", market_cap="318000000000"
     )
@@ -286,16 +288,20 @@ def _load_raw_bytes(conn: sqlite3.Connection, raw_file_id: int) -> tuple[bytes, 
 
 @pytest.mark.real
 @requires_real
-def test_smoke_real_dart_and_fdr(tmp_path: Path) -> None:
-    """Real DART: 3 corps x 1 year + real FDR snapshot; refresh raw fixtures."""
+def test_smoke_real_dart_and_krx(tmp_path: Path) -> None:
+    """Real DART: 3 corps x 1 year + real KRX day; refresh raw fixtures."""
     from mystock.ingestion.dart import ingest_company_profiles, ingest_corplist
-    from mystock.ingestion.market import FdrClient, persist_fetch, snapshot_file_path
-    from mystock.ingestion.normalize_market import normalize_snapshot
+    from mystock.ingestion.krx import (
+        KrxOpenApiClient,
+        krx_file_path,
+        normalize_krx_bydd,
+        persist_krx_fetch,
+    )
 
     settings = Settings(data_root=tmp_path / "data")
     api_key = settings.dart_api_key.get_secret_value()
     conn = connect(settings.db_path)
-    migrate(conn)
+    apply_schema(conn)
     client = DartClient.from_settings(settings)
     store = RawFileStore(conn)
     saved: list[Path] = []
@@ -303,20 +309,24 @@ def test_smoke_real_dart_and_fdr(tmp_path: Path) -> None:
         corplist = ingest_corplist(conn, client, store, settings)
         print(f"\ncorplist: {corplist.corporations_upserted} corporations")
 
-        # One real FDR snapshot ingest (also the market-cap source for selection).
-        fdr_client = FdrClient()
+        # One real KRX day (KOSPI+KOSDAQ) for price_daily marcap.
         today = date.today()
-        fetch = fdr_client.fetch_snapshot(as_of=today)
-        raw_id = persist_fetch(
-            conn, fetch, file_path=snapshot_file_path(settings.l1_market_snapshots_dir, today),
-            kind="snapshot",
-        )
-        snapshot_result = normalize_snapshot(conn, raw_id, today, fetch.records)
-        assert snapshot_result.inserted_rows > 0
-        snapshot_fixture = FIXTURES / f"market_snapshot_real_{today.isoformat()}.csv"
-        snapshot_fixture.write_bytes(fetch.csv_bytes)
-        saved.append(snapshot_fixture)
-        print(f"FDR snapshot {today}: {snapshot_result.inserted_rows} rows")
+        if settings.krx_api_key is None:
+            pytest.skip("KRX_API_KEY not set")
+        with KrxOpenApiClient(settings.krx_api_key.get_secret_value()) as krx:
+            for market in ("KOSPI", "KOSDAQ"):
+                fetch = krx.fetch_bydd(market, today)
+                raw_id = persist_krx_fetch(
+                    conn,
+                    fetch,
+                    file_path=krx_file_path(
+                        settings.l1_market_krx_openapi_dir, market, today
+                    ),
+                )
+                if fetch.rows:
+                    normalize_krx_bydd(conn, raw_id, today, fetch.rows)
+        price_n = conn.execute("SELECT COUNT(*) FROM l1b_price_daily").fetchone()[0]
+        print(f"KRX day {today}: {price_n} price_daily rows")
 
         def corp_code_for(stock_code: str) -> str:
             row = conn.execute(
@@ -349,18 +359,21 @@ def test_smoke_real_dart_and_fdr(tmp_path: Path) -> None:
             assert result.account_values > 0
             ingested[stock_code] = (slug, result)
 
-        # (c) OFS-only: KOSDAQ common shares by market cap ascending; first CFS-013.
-        records = [r for r in fetch.records if r.get("market") == "KOSDAQ"]
+        # (c) OFS-only: KOSDAQ common shares by marcap ascending from price_daily.
+        rows = conn.execute(
+            "SELECT pd.marcap_text, s.stock_code, s.security_name"
+            " FROM l1b_price_daily pd"
+            " JOIN l1b_security s ON s.id = pd.security_id"
+            " WHERE pd.trade_date = ? AND s.market = 'KOSDAQ'"
+            " AND pd.marcap_text IS NOT NULL"
+            " ORDER BY CAST(pd.marcap_text AS INTEGER), s.stock_code",
+            (today.isoformat(),),
+        ).fetchall()
         candidates = []
-        for record in records:
-            code, name = str(record.get("code") or ""), str(record.get("name") or "")
-            marcap = record.get("marcap")
-            if not code or marcap is None:
+        for marcap_text, code, name in rows:
+            if classify_preferred(name, None, code) is not None:
                 continue
-            if classify_preferred(name, str(record.get("dept") or ""), code) is not None:
-                continue
-            candidates.append((int(Decimal(str(marcap))), code, name))
-        candidates.sort()  # marcap asc, stock_code tiebreak: deterministic
+            candidates.append((int(marcap_text), code, name))
 
         rationale: list[str] = []
         ofs_pick = None

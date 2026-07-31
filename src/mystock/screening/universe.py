@@ -3,22 +3,20 @@
 Owns the concrete universe injected into ScorecardSpec.universe. The default
 universe is "listed common shares of non-financial corporations with a live
 market quote", built from L1 tables (security / l1b_corporation_profile /
-l1b_market_observation) - it never reads L2.
+l1b_price_daily) - it never reads L2.
 
 Composition rules, each recording an explicit reason per exclusion:
 
-1. market: only KOSPI / KOSDAQ. Source is the FDR Market column stored on
-   security.market; when that is NULL the DART l1b_corporation_profile.corp_class
-   is the fallback (Y=유가증권 -> KOSPI, K=코스닥 -> KOSDAQ). Anything else
-   (KONEX, 기타, unknown) is excluded.
+1. market: only KOSPI / KOSDAQ. Source is security.market when set; when NULL
+   the DART l1b_corporation_profile.corp_class is the fallback
+   (Y=유가증권 -> KOSPI, K=코스닥 -> KOSDAQ). Anything else (KONEX, 기타,
+   unknown) is excluded.
 2. preferred shares excluded via an explicit rule table (classify_preferred):
-   - FDR Name ending in a '우' variant ('...우', '...우B', '...우(전환)')
-   - FDR Dept column containing '우선주' (not persisted by v1 storage; the
-     rule is applied by classify_preferred wherever dept text is available)
+   - name ending in a '우' variant ('...우', '...우B', '...우(전환)')
    - stock code last char in {5, 7, 9, K, L, M, N} -> suspected preferred
-3. securities absent from the latest market snapshot (no l1b_market_observation
-   row on the max trade_date) are presumed delisted/suspended -> excluded.
-   With an empty snapshot table every security fails this rule.
+3. securities absent from the latest KRX session in l1b_price_daily
+   (no close on MAX(trade_date)) are presumed delisted/suspended -> excluded.
+   With an empty price table every security fails this rule.
 4. financial corporations (l1b_corporation_profile.industry_code KSIC division
    64-66: 금융업/보험업) are separated out of the default universe.
    PLACEHOLDER: a dedicated 'financial_basic' spec (bank/insurer-specific
@@ -38,17 +36,14 @@ import sqlite3
 from dataclasses import dataclass
 
 from mystock.domain.identifiers import CorporationId
+from mystock.reference.sectors import is_financial
 
 DEFAULT_UNIVERSE = "default"
 
 LISTED_MARKETS: frozenset[str] = frozenset({"KOSPI", "KOSDAQ"})
-# DART corp_cls fallback when the FDR Market column was not stored.
-LISTED_CORP_CLASSES: frozenset[str] = frozenset({"Y", "K"})
-# KSIC divisions 64-66: 금융 및 보험업 (banking 64, insurance 65, aux 66).
-FINANCIAL_KSIC_DIVISIONS: frozenset[str] = frozenset({"64", "65", "66"})
 # KRX convention: preferred/convertible-preferred issues carry these suffixes.
 PREFERRED_CODE_SUFFIXES: frozenset[str] = frozenset("579KLMN")
-# '우' variants at the end of the FDR Name: 삼성전자우, 현대차2우B, 대한항공우(전환).
+# '우' variants at the end of the security name: 삼성전자우, 현대차2우B, 대한항공우(전환).
 _PREFERRED_NAME_RE = re.compile(r"우B?(\(전환\))?\s*$")
 
 
@@ -71,14 +66,6 @@ def classify_preferred(
         if code and code[-1].upper() in PREFERRED_CODE_SUFFIXES:
             return "preferred_code_suffix"
     return None
-
-
-def is_financial(industry_code: str | None) -> bool:
-    """KSIC division (first two digits) in 64-66 -> financial corporation."""
-    if not industry_code:
-        return False
-    code = industry_code.strip()
-    return code[:2] in FINANCIAL_KSIC_DIVISIONS
 
 
 @dataclass(frozen=True)
@@ -104,8 +91,9 @@ class Universe:
 
 def build_default_universe(conn: sqlite3.Connection) -> Universe:
     """Compose the default universe from L1 security/profile/snapshot tables."""
+    # Quoted = present on the latest KRX-backed price_daily session with a close.
     latest_date_row = conn.execute(
-        "SELECT MAX(trade_date) FROM l1b_market_observation"
+        "SELECT MAX(trade_date) FROM l1b_price_daily WHERE close_text IS NOT NULL"
     ).fetchone()
     latest_trade_date: str | None = latest_date_row[0] if latest_date_row else None
     quoted_security_ids: set[int] = set()
@@ -113,7 +101,8 @@ def build_default_universe(conn: sqlite3.Connection) -> Universe:
         quoted_security_ids = {
             row[0]
             for row in conn.execute(
-                "SELECT DISTINCT security_id FROM l1b_market_observation WHERE trade_date = ?",
+                "SELECT DISTINCT security_id FROM l1b_price_daily"
+                " WHERE trade_date = ? AND close_text IS NOT NULL",
                 (latest_trade_date,),
             ).fetchall()
         }
@@ -215,7 +204,7 @@ def _security_exclusion_reason(
     if not quoted:
         return (
             "absent_from_latest_snapshot",
-            "no l1b_market_observation on the latest snapshot date"
-            " (presumed delisted/suspended, or snapshot not yet ingested)",
+            "no l1b_price_daily row on the latest trade date"
+            " (presumed delisted/suspended, or KRX day not yet ingested)",
         )
     return None

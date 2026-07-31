@@ -21,8 +21,7 @@ boundary as plain ``dict[str, str]``.
 Raw preservation: the response JSON bytes are gzip-compressed under
 ``data/l1_raw/market/krx_openapi/<MARKET>_<yyyymmdd>.json.gz`` (sha256 over
 the pre-gzip bytes) and registered as a l1a_raw_file row with source='krx'.
-The file is written first; on DB failure it is removed, matching
-:mod:`mystock.ingestion.market`.
+The file is written first; on DB failure it is removed.
 """
 
 from __future__ import annotations
@@ -200,7 +199,7 @@ def persist_krx_fetch(
 ) -> RawFileId:
     """Write the gzip raw file and register l1a_ingestion_run + l1a_raw_file rows.
 
-    Same discipline as :func:`mystock.ingestion.market.persist_fetch`, with
+    File-first then DB row; on DB failure the raw file is removed, with
     source='krx' and kind='bydd'. payload_sha256 is over the pre-gzip bytes.
     """
     file_path = Path(file_path)

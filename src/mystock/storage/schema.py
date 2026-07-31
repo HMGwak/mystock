@@ -1,15 +1,16 @@
-"""SQL migration runner (stdlib sqlite3 only; no Alembic/SQLAlchemy).
+"""SQLite schema version runner (stdlib only; no Alembic/SQLAlchemy).
 
-Migrations are ``NNNN_name.sql`` files in ``storage/migrations/``. Rules:
+Versioned DDL lives as ``NNNN_name.sql`` under ``storage/schema_versions/``.
+This is **not** data merge between parallel DBs — it only creates/alters tables.
+
+Rules:
 - Applied in ascending version order.
 - Each applied file's sha256 is recorded in the bookkeeping table
   (``schema_migration`` before 0002, renamed ``meta_schema_migration`` by 0002);
   if an applied file's bytes later change, the runner refuses to proceed
-  (never edit an applied migration - add a new file instead).
-- Each migration runs inside one transaction together with its bookkeeping
-  insert; the insert targets whichever bookkeeping table name exists after
-  the migration body ran (0002 renames the table mid-migration).
-- Before applying pending migrations to an existing non-empty database file,
+  (never edit an applied file - add a new version instead).
+- Each version runs inside one transaction with its bookkeeping insert.
+- Before applying pending versions to an existing non-empty database file,
   the runner takes a backup copy via sqlite3's backup API.
 """
 
@@ -22,33 +23,33 @@ from pathlib import Path
 
 from mystock.storage import database
 
-MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+SCHEMA_DIR = Path(__file__).resolve().parent / "schema_versions"
 _FILE_RE = re.compile(r"^(\d{4,})_(.+)\.sql$")
 
 
-class MigrationError(Exception):
+class SchemaError(Exception):
     """Raised for checksum tampering, duplicate versions, or a failed apply."""
 
 
 @dataclass(frozen=True)
-class MigrationFile:
+class SchemaFile:
     version: str
     name: str
     path: Path
     sha256: str
 
 
-def discover(migrations_dir: Path | None = None) -> list[MigrationFile]:
+def discover(schema_dir: Path | None = None) -> list[SchemaFile]:
     """List migration files in version order; duplicate versions are an error."""
-    directory = migrations_dir or MIGRATIONS_DIR
-    files: list[MigrationFile] = []
+    directory = schema_dir or SCHEMA_DIR
+    files: list[SchemaFile] = []
     for path in sorted(directory.iterdir()):
         match = _FILE_RE.match(path.name)
         if not match:
             continue
         version, name = match.groups()
         files.append(
-            MigrationFile(
+            SchemaFile(
                 version=version,
                 name=name,
                 path=path,
@@ -59,7 +60,7 @@ def discover(migrations_dir: Path | None = None) -> list[MigrationFile]:
     seen: set[str] = set()
     for f in files:
         if f.version in seen:
-            raise MigrationError(f"duplicate migration version {f.version}")
+            raise SchemaError(f"duplicate migration version {f.version}")
         seen.add(f.version)
     return files
 
@@ -92,20 +93,20 @@ def _applied(conn: sqlite3.Connection) -> dict[str, str]:
     }
 
 
-def migrate(
-    conn: sqlite3.Connection, migrations_dir: Path | None = None
-) -> list[MigrationFile]:
-    """Apply pending migrations; return the newly applied files.
+def apply_schema(
+    conn: sqlite3.Connection, schema_dir: Path | None = None
+) -> list[SchemaFile]:
+    """Apply pending schema version files; return the newly applied files.
 
-    Raises MigrationError if an already-applied file's checksum changed.
+    Raises SchemaError if an already-applied file's checksum changed.
     A second call on an up-to-date database is a no-op (returns []).
     """
-    files = discover(migrations_dir)
+    files = discover(schema_dir)
     applied = _applied(conn)
 
     for f in files:
         if f.version in applied and applied[f.version] != f.sha256:
-            raise MigrationError(
+            raise SchemaError(
                 f"migration {f.path.name} was already applied but its checksum changed "
                 f"(applied sha256 {applied[f.version]}, file sha256 {f.sha256}); "
                 "applied migrations are immutable - add a new migration instead"
@@ -126,7 +127,7 @@ def migrate(
     return pending
 
 
-def _apply(conn: sqlite3.Connection, migration: MigrationFile) -> None:
+def _apply(conn: sqlite3.Connection, migration: SchemaFile) -> None:
     """Apply one migration file + record its checksum, atomically."""
     sql = migration.path.read_text(encoding="utf-8")
     applied_at = datetime.now(UTC).isoformat(timespec="milliseconds")
@@ -140,7 +141,7 @@ def _apply(conn: sqlite3.Connection, migration: MigrationFile) -> None:
         table = _bookkeeping_table(conn)
         if table is None:
             conn.rollback()
-            raise MigrationError(
+            raise SchemaError(
                 f"failed to apply {migration.path.name}: "
                 "no migration bookkeeping table exists after the migration body"
             )
@@ -151,4 +152,4 @@ def _apply(conn: sqlite3.Connection, migration: MigrationFile) -> None:
         conn.commit()
     except sqlite3.Error as exc:
         conn.rollback()
-        raise MigrationError(f"failed to apply {migration.path.name}: {exc}") from exc
+        raise SchemaError(f"failed to apply {migration.path.name}: {exc}") from exc

@@ -1,10 +1,8 @@
-"""Per-indicator module contract tests (l2a/l2b layout).
+"""Per-indicator module contract tests (l2a statements/price layout).
 
-Every statements-layer (l2a) and market-layer (l2b) indicator lives in its
-own module exposing DEFINITION (code, layer, terms with period semantics) and
-a pure compute(context) -> IndicatorResult. Purity is enforced structurally:
-the module sources must not reference IO/clock/network facilities - the
-compute engine feeds inputs in, the modules only compute.
+Every L1b-derived (L2a) indicator lives under
+indicators/l2a/{statements,price}/... exposing DEFINITION (code, layer="l2a")
+and pure compute(context). L2b is empty in v1.
 """
 
 import re
@@ -23,38 +21,47 @@ from mystock.indicators.models import (
     SnapshotSpec,
     Subject,
 )
-from mystock.indicators.terms import FORMULA_SET_VERSION, Term
+from mystock.indicators.terms import FORMULA_SET_VERSION, Term, ValuationDefinition
 
-L2A_DIR = Path(__file__).parents[2] / "src" / "mystock" / "indicators" / "l2a"
+L2A_ROOT = Path(__file__).parents[2] / "src" / "mystock" / "indicators" / "l2a"
 L2B_DIR = Path(__file__).parents[2] / "src" / "mystock" / "indicators" / "l2b"
 
-EXPECTED_L2A_MODULES = {
-    "return_on_equity",
-    "return_on_assets",
-    "operating_profit_margin",
-    "net_profit_margin",
-    "gross_profit_margin",
-    "debt_to_equity_ratio",
-    "current_ratio",
-    "interest_coverage_ratio",
-    "asset_turnover_ratio",
-    "revenue_year_over_year_growth",
-    "operating_profit_year_over_year_growth",
-    "net_income_year_over_year_growth",
-    "revenue_compound_annual_growth_rate_3year",
-    "operating_cash_flow",
-    "free_cash_flow",
-    "operating_cash_flow_to_net_income",
-    "piotroski_score",
+# leaf module stem -> import path under mystock.indicators.l2a
+MODULE_PATHS: dict[str, str] = {
+    "return_on_equity": "statements.profitability.return_on_equity",
+    "return_on_assets": "statements.profitability.return_on_assets",
+    "operating_profit_margin": "statements.profitability.operating_profit_margin",
+    "net_profit_margin": "statements.profitability.net_profit_margin",
+    "gross_profit_margin": "statements.profitability.gross_profit_margin",
+    "debt_to_equity_ratio": "statements.solvency.debt_to_equity_ratio",
+    "current_ratio": "statements.solvency.current_ratio",
+    "interest_coverage_ratio": "statements.solvency.interest_coverage_ratio",
+    "asset_turnover_ratio": "statements.efficiency.asset_turnover_ratio",
+    "revenue_year_over_year_growth": "statements.growth.revenue_year_over_year_growth",
+    "operating_profit_year_over_year_growth": (
+        "statements.growth.operating_profit_year_over_year_growth"
+    ),
+    "net_income_year_over_year_growth": "statements.growth.net_income_year_over_year_growth",
+    "revenue_compound_annual_growth_rate_3year": (
+        "statements.growth.revenue_compound_annual_growth_rate_3year"
+    ),
+    "operating_cash_flow": "statements.cash_flow.operating_cash_flow",
+    "free_cash_flow": "statements.cash_flow.free_cash_flow",
+    "operating_cash_flow_to_net_income": "statements.cash_flow.operating_cash_flow_to_net_income",
+    "piotroski_score": "statements.quality.piotroski_score",
+    "price_to_earnings_ratio": "price.valuation.price_to_earnings_ratio",
+    "price_to_book_ratio": "price.valuation.price_to_book_ratio",
+    "price_to_sales_ratio": "price.valuation.price_to_sales_ratio",
+    "price_to_cash_flow_ratio": "price.valuation.price_to_cash_flow_ratio",
 }
-EXPECTED_L2B_MODULES = {
+
+EXPECTED_VALUATION = {
     "price_to_earnings_ratio",
     "price_to_book_ratio",
     "price_to_sales_ratio",
     "price_to_cash_flow_ratio",
 }
 
-# Structural purity ban-list: DB, network, file IO, clock, dynamic imports.
 _BANNED_PATTERNS = (
     r"\bsqlite3\b",
     r"\bhttpx\b",
@@ -74,69 +81,64 @@ _BANNED_PATTERNS = (
 )
 
 
-def _module_files(directory: Path) -> dict[str, Path]:
-    return {
-        path.stem: path
-        for path in directory.glob("*.py")
-        if path.stem != "__init__"
-    }
+def _leaf_files() -> dict[str, Path]:
+    files: dict[str, Path] = {}
+    for path in L2A_ROOT.rglob("*.py"):
+        if path.name == "__init__.py":
+            continue
+        files[path.stem] = path
+    return files
 
 
-def test_exact_module_set_per_layer() -> None:
-    assert set(_module_files(L2A_DIR)) == EXPECTED_L2A_MODULES
-    assert set(_module_files(L2B_DIR)) == EXPECTED_L2B_MODULES
-    assert len(EXPECTED_L2A_MODULES) == 17
-    assert len(EXPECTED_L2B_MODULES) == 4
+def test_exact_module_set_and_tree() -> None:
+    leaves = _leaf_files()
+    assert set(leaves) == set(MODULE_PATHS)
+    assert len(MODULE_PATHS) == 21
+    # l2b has no leaf modules
+    l2b_leaves = [p for p in L2B_DIR.rglob("*.py") if p.name != "__init__.py"]
+    assert l2b_leaves == []
+    # statements vs price split
+    for stem, rel in MODULE_PATHS.items():
+        path = leaves[stem]
+        if stem in EXPECTED_VALUATION:
+            assert "price/valuation" in path.as_posix()
+            assert rel.startswith("price.valuation.")
+        else:
+            assert "statements/" in path.as_posix()
+            assert rel.startswith("statements.")
 
 
-def _import_module(layer: str, stem: str):
-    return __import__(f"mystock.indicators.{layer}.{stem}", fromlist=["DEFINITION"])
+def _import_module(stem: str):
+    rel = MODULE_PATHS[stem]
+    return __import__(f"mystock.indicators.l2a.{rel}", fromlist=["DEFINITION"])
 
 
-@pytest.mark.parametrize("stem", sorted(EXPECTED_L2A_MODULES))
+@pytest.mark.parametrize("stem", sorted(MODULE_PATHS))
 def test_l2a_module_contract(stem: str) -> None:
-    module = _import_module("l2a", stem)
-    assert module.DEFINITION.layer == "statements"
+    module = _import_module(stem)
+    assert module.DEFINITION.layer == "l2a"
     assert module.DEFINITION.version == FORMULA_SET_VERSION
     assert callable(module.compute)
     assert module.DEFINITION.code == stem or stem == "piotroski_score"
     if stem == "piotroski_score":
         assert module.DEFINITION.code == "piotroski_f_score"
+    if stem in EXPECTED_VALUATION:
+        assert isinstance(module.DEFINITION, ValuationDefinition)
 
 
-@pytest.mark.parametrize("stem", sorted(EXPECTED_L2B_MODULES))
-def test_l2b_module_contract(stem: str) -> None:
-    module = _import_module("l2b", stem)
-    assert module.DEFINITION.code == stem
-    assert module.DEFINITION.layer == "market"
-    assert module.DEFINITION.version == FORMULA_SET_VERSION
-    assert callable(module.compute)
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        *_module_files(L2A_DIR).values(),
-        *_module_files(L2B_DIR).values(),
-    ],
-    ids=lambda p: p.stem,
-)
-def test_modules_are_pure_no_io_clock_globals(path: Path) -> None:
-    source = path.read_text()
+@pytest.mark.parametrize("stem", sorted(MODULE_PATHS))
+def test_modules_are_pure_no_io_clock_globals(stem: str) -> None:
+    source = _leaf_files()[stem].read_text()
     for pattern in _BANNED_PATTERNS:
-        assert not re.search(pattern, source), f"{path.name}: banned pattern {pattern!r}"
+        assert not re.search(pattern, source), f"{stem}: banned pattern {pattern!r}"
 
 
 def test_definitions_expose_terms_with_period_semantics() -> None:
-    term_having = {
-        **{stem: _import_module("l2a", stem) for stem in EXPECTED_L2A_MODULES},
-        **{stem: _import_module("l2b", stem) for stem in EXPECTED_L2B_MODULES},
-    }
     valid_kinds = {"flow_annual", "instant_current", "instant_average"}
-    for stem, module in term_having.items():
+    for stem in MODULE_PATHS:
+        module = _import_module(stem)
         terms = getattr(module.DEFINITION, "terms", None)
         if terms is None:
-            # Piotroski item/score definitions compose other modules' terms.
             assert stem == "piotroski_score"
             continue
         assert terms, stem
@@ -146,29 +148,30 @@ def test_definitions_expose_terms_with_period_semantics() -> None:
 
 
 def test_catalog_completeness_and_layer_split() -> None:
-    # 21 modules, one DEFINITION each, assembled statically in catalog.py.
     assert len(MODULE_DEFINITIONS) == 21
     module_codes = {d.code for d in MODULE_DEFINITIONS}
-    assert len(module_codes) == 21  # no duplicate codes across modules
-    statements = {d.code for d in MODULE_DEFINITIONS if d.layer == "statements"}
-    market = {d.code for d in MODULE_DEFINITIONS if d.layer == "market"}
-    assert len(statements) == 17
-    assert market == EXPECTED_L2B_MODULES
-    # "operating_cash_flow" is BOTH a canonical metric term and an l2a
-    # indicator code (the pass-through level); both must appear.
-    assert "operating_cash_flow" in statements
+    assert len(module_codes) == 21
+    l2a = {d.code for d in MODULE_DEFINITIONS if d.layer == "l2a"}
+    l2b = {d.code for d in MODULE_DEFINITIONS if d.layer == "l2b"}
+    assert l2a == module_codes
+    assert l2b == set()
+    valuation = {
+        d.code for d in MODULE_DEFINITIONS if isinstance(d, ValuationDefinition)
+    }
+    assert valuation == EXPECTED_VALUATION
+    assert "operating_cash_flow" in l2a
     ocf = next(d for d in MODULE_DEFINITIONS if d.code == "operating_cash_flow")
     assert any(t.metric == "operating_cash_flow" for t in ocf.terms)
-    # Full catalog: 9 catalog-A + 16 non-Piotroski catalog-B + 8 items + score
-    # + 4 valuation = the historical 29 definitions.
     assert len(ALL_DEFINITIONS) == 29
     assert {d.code for d in ALL_DEFINITIONS} >= module_codes
     assert catalog.CATALOG_A_CODES == tuple(d.code for d in catalog.CATALOG_A)
     assert catalog.CATALOG_B_CODES == tuple(d.code for d in catalog.CATALOG_B)
+    assert catalog.L2A_CODES == frozenset(d.code for d in ALL_DEFINITIONS)
+    assert catalog.L2B_CODES == frozenset()
+    assert catalog.VALUATION_CODES == EXPECTED_VALUATION
 
 
 def test_module_compute_is_pure_and_matches_definition() -> None:
-    """compute(context) returns an IndicatorResult; same input -> same output."""
     context = IndicatorContext(
         subject=Subject(corporation_id=1),
         industry_code="26",
@@ -209,12 +212,12 @@ def test_module_compute_is_pure_and_matches_definition() -> None:
             ),
         ),
     )
-    from mystock.indicators.l2a import return_on_equity
+    from mystock.indicators.l2a.statements.profitability import return_on_equity
 
     first = return_on_equity.compute(context)
     second = return_on_equity.compute(context)
     assert isinstance(first, IndicatorResult)
-    assert first == second  # deterministic: no hidden state
+    assert first == second
     assert first.status == "ok"
     assert first.value == Decimal(180) / Decimal(1100)
     assert return_on_equity.compute == return_on_equity.DEFINITION.compute

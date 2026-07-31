@@ -435,7 +435,9 @@ def test_fcf_positive_capex_sign_variant_same_result_and_logged(
         flow("operating_cash_flow", "250", END_2024, start=START_2024),
         flow("purchase_of_property_plant_and_equipment", "80", END_2024, start=START_2024),
     )
-    with caplog.at_level(logging.INFO, logger="mystock.indicators.l2a.free_cash_flow"):
+    with caplog.at_level(
+        logging.INFO, logger="mystock.indicators.l2a.statements.cash_flow.free_cash_flow"
+    ):
         result = DEFS["free_cash_flow"].compute(context)
     assert result.status == "ok"
     assert result.value == Decimal("170")

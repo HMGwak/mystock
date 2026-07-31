@@ -53,6 +53,8 @@ from mystock.indicators.accounts import ACCOUNT_MAP_VERSION, AccountResolver
 from mystock.indicators.catalog import (
     ALL_DEFINITIONS,
     FORMULA_SET_VERSION,
+    L2A_CODES,
+    L2B_CODES,
     VALUATION_CODES,
 )
 from mystock.indicators.models import (
@@ -65,18 +67,14 @@ from mystock.indicators.models import (
     metric_observations,
 )
 
-# L2a/L2b split: "statements" (L2a) = financial-statement-derived only;
-# "market" (L2b) = market-data-coupled (the 4 price_to_* valuation ratios).
-# "all" is the current full-catalog behavior.
-LayerSelection = Literal["all", "statements", "market"]
+# L2a/L2b split by input source:
+# - "l2a": first-order indicators from L1b (statements + market observations)
+# - "l2b": second-order / non-L1b indicators (empty in v1)
+# - "all": both layers (same as l2a while L2b is empty)
+LayerSelection = Literal["all", "l2a", "l2b"]
 
-STATEMENT_CODES: Final[frozenset[str]] = frozenset(
-    d.code for d in ALL_DEFINITIONS if d.layer == "statements"
-)
-MARKET_CODES: Final[frozenset[str]] = frozenset(
-    d.code for d in ALL_DEFINITIONS if d.layer == "market"
-)
-assert MARKET_CODES == VALUATION_CODES  # market layer IS the valuation set
+assert VALUATION_CODES <= L2A_CODES  # price_to_* are L1b-derived → L2a
+assert not (L2A_CODES & L2B_CODES)
 
 _TS_FORMATS: Final = ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d", "%Y%m%d")
 
@@ -297,31 +295,28 @@ class Layer1Reader:
         dict[SecurityId, tuple[MarketPoint, ...]],
         dict[SecurityId, dict[date, tuple[int, ...]]],
     ]:
-        """Latest-observed market points per security + obs ids per trade date.
+        """Market points from ``l1b_price_daily`` (KRX-backed wide table).
 
-        Only points with a close price are usable (a NULL close is malformed,
-        never zero-filled); the same selection drives input_refs provenance.
+        Uses SQLite ``rowid`` for provenance (composite PK has no surrogate id).
+        Only rows with a non-NULL close are usable; marcap may still be NULL
+        (valuation formulas then report missing_market_data). Look-ahead:
+        trade_date <= as_of and first_ingested_at <= ingested_through.
         """
         as_of = snapshot.available_as_of.date().isoformat()
         through = _iso(snapshot.ingested_through)
         rows = self._conn.execute(
-            "SELECT id, security_id, trade_date, close_text, market_cap_text,"
-            " listed_shares_text, currency"
-            " FROM ("
-            "   SELECT mo.*, ROW_NUMBER() OVER ("
-            "     PARTITION BY security_id, trade_date"
-            "     ORDER BY julianday(observed_at) DESC, id DESC"
-            "   ) AS recency_rank"
-            "   FROM l1b_market_observation mo"
-            "   WHERE trade_date <= ? AND julianday(observed_at) <= julianday(?)"
-            " )"
-            " WHERE recency_rank = 1 AND close_text IS NOT NULL"
+            "SELECT rowid, security_id, trade_date, close_text, marcap_text,"
+            " listed_shares_text"
+            " FROM l1b_price_daily"
+            " WHERE trade_date <= ?"
+            " AND julianday(first_ingested_at) <= julianday(?)"
+            " AND close_text IS NOT NULL"
             " ORDER BY security_id, trade_date",
             (as_of, through),
         ).fetchall()
         points: dict[SecurityId, list[MarketPoint]] = {}
         ids_by_date: dict[SecurityId, dict[date, list[int]]] = {}
-        for obs_id, security_id, trade_date, close, marcap, shares, currency in rows:
+        for rowid, security_id, trade_date, close, marcap, shares in rows:
             day = date.fromisoformat(trade_date)
             points.setdefault(SecurityId(security_id), []).append(
                 MarketPoint(
@@ -330,10 +325,12 @@ class Layer1Reader:
                     close=Decimal(close),
                     market_cap=Decimal(marcap) if marcap is not None else None,
                     listed_shares=Decimal(shares) if shares is not None else None,
-                    currency=currency or "KRW",
+                    currency="KRW",
                 )
             )
-            ids_by_date.setdefault(SecurityId(security_id), {}).setdefault(day, []).append(obs_id)
+            ids_by_date.setdefault(SecurityId(security_id), {}).setdefault(day, []).append(
+                int(rowid)
+            )
         market = {
             sec: {day: tuple(ids) for day, ids in dates.items()}
             for sec, dates in ids_by_date.items()
@@ -361,7 +358,7 @@ def _input_fingerprint(
         "formula_set_version": FORMULA_SET_VERSION,
         "account_map_version": ACCOUNT_MAP_VERSION,
         "account_value_ids": sorted(v for ids in value_ids.values() for v in ids),
-        "market_observation_ids": sorted(
+        "price_daily_rowids": sorted(
             v for dates in market_ids.values() for ids in dates.values() for v in ids
         ),
         "subjects": sorted(int(corp) for corp in facts),
@@ -454,7 +451,7 @@ def _compute_all(
             )
             return {
                 "account_value_ids": account_refs,
-                "market_observation_ids": market or [],
+                "price_daily_rowids": market or [],
             }
 
         context = IndicatorContext(
@@ -498,11 +495,11 @@ def recompute_indicators(
 ) -> ComputeRunId:
     """Run one full recompute and publish it atomically. Returns the run id.
 
-    ``layer`` selects which definition layer is published: "statements" (L2a,
-    corporation-subject rows only, zero security-subject rows), "market" (L2b,
-    only the market-data-coupled valuation ratios), or "all" (both, the
-    current default). The requested layer is recorded in
-    l2_compute_run.selection_policy_json.
+    ``layer`` selects which definition layer is published: "l2a" (first-order
+    indicators derived from L1b facts — corporation fundamentals AND
+    security-subject valuation ratios), "l2b" (second-order / non-L1b
+    indicators; empty in v1), or "all" (both). The requested layer is recorded
+    in l2_compute_run.selection_policy_json.
 
     On ANY unexpected exception the run is recorded as failed (separate
     transaction, zero l2_indicator_value rows) and the exception is swallowed
@@ -512,7 +509,7 @@ def recompute_indicators(
     resolver = resolver if resolver is not None else AccountResolver()
     catalog = tuple(definitions) if definitions is not None else ALL_DEFINITIONS
     if layer != "all":
-        wanted: frozenset[str] = STATEMENT_CODES if layer == "statements" else MARKET_CODES
+        wanted: frozenset[str] = L2A_CODES if layer == "l2a" else L2B_CODES
         catalog = tuple(d for d in catalog if d.code in wanted)
     started_at = _iso(now())
 

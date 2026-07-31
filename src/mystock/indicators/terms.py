@@ -1,9 +1,9 @@
 """Shared term-resolution semantics engine for all indicator modules.
 
-The per-indicator modules under indicators/l2a/ and indicators/l2b/ contain
-ONLY each indicator's own formula wiring (which canonical metrics, with which
-period semantics); everything about HOW a term is resolved against snapshot-
-selected observations lives here, exactly once:
+The per-indicator modules under indicators/l2a/ (and, later, indicators/l2b/)
+contain ONLY each indicator's own formula wiring (which canonical metrics,
+with which period semantics); everything about HOW a term is resolved against
+snapshot-selected observations lives here, exactly once:
 
 - term kinds: flow_annual (income/cash-flow annual columns), instant_current
   (latest balance-sheet instant), instant_average ((prior annual end +
@@ -36,12 +36,13 @@ from decimal import Decimal
 from typing import Final, Literal
 
 from mystock.domain.identifiers import IndicatorStatus
-from mystock.indicators.accounts import CanonicalMetric, classify_sector
+from mystock.indicators.accounts import CanonicalMetric
 from mystock.indicators.models import (
     IndicatorContext,
     IndicatorResult,
     MetricObservation,
 )
+from mystock.reference.sectors import classify_sector
 
 FORMULA_SET_VERSION: Final = "1"
 BASIS_ANNUAL: Final = "annual"
@@ -49,12 +50,14 @@ UNIT_RATIO: Final = "ratio"
 UNIT_SCORE: Final = "score"
 UNIT_BOOLEAN: Final = "boolean"
 
-# L2a/L2b split: "statements" (Layer 2a) indicators are derived purely from
-# parsed financial statements; "market" (Layer 2b) indicators couple in market
-# data (market cap).
-IndicatorLayer = Literal["statements", "market"]
-LAYER_STATEMENTS: Final[IndicatorLayer] = "statements"
-LAYER_MARKET: Final[IndicatorLayer] = "market"
+# L2a/L2b split by input source, not by formula family:
+# - "l2a": first-order indicators derived from L1b facts (financial statements
+#   AND market observations already normalized into L1b — including price_to_*).
+# - "l2b": second-order / non-L1b inputs (derivatives of L2 indicators, external
+#   series, etc.). Empty in v1; reserved package under indicators/l2b/.
+IndicatorLayer = Literal["l2a", "l2b"]
+LAYER_L2A: Final[IndicatorLayer] = "l2a"
+LAYER_L2B: Final[IndicatorLayer] = "l2b"
 
 # Stable reason codes persisted in l2_indicator_value.reason_code.
 REASON_MISSING_METRIC: Final = "missing_metric"
@@ -249,7 +252,7 @@ class RatioDefinition:
     denominator: Term
     financial_applicable: bool = True
     version: str = FORMULA_SET_VERSION
-    layer: IndicatorLayer = LAYER_STATEMENTS
+    layer: IndicatorLayer = LAYER_L2A
 
     @property
     def terms(self) -> tuple[Term, ...]:
@@ -338,7 +341,7 @@ class GrowthDefinition:
     code: str
     metric: CanonicalMetric
     version: str = FORMULA_SET_VERSION
-    layer: IndicatorLayer = LAYER_STATEMENTS
+    layer: IndicatorLayer = LAYER_L2A
 
     @property
     def terms(self) -> tuple[Term, ...]:
@@ -403,7 +406,7 @@ class CagrDefinition:
     metric: CanonicalMetric
     years: int
     version: str = FORMULA_SET_VERSION
-    layer: IndicatorLayer = LAYER_STATEMENTS
+    layer: IndicatorLayer = LAYER_L2A
 
     @property
     def terms(self) -> tuple[Term, ...]:
@@ -470,7 +473,7 @@ class CashLevelDefinition:
     code: str
     metric: CanonicalMetric
     version: str = FORMULA_SET_VERSION
-    layer: IndicatorLayer = LAYER_STATEMENTS
+    layer: IndicatorLayer = LAYER_L2A
 
     @property
     def terms(self) -> tuple[Term, ...]:
@@ -509,27 +512,27 @@ class CashLevelDefinition:
 class ValuationDefinition:
     """Latest market cap / latest annual denominator - CURRENT point-in-time only.
 
-    Numerator: the latest l1b_market_observation marcap (points without a marcap,
-    e.g. OHLCV-only rows, are skipped; close x shares back-computation is
-    forbidden by plan todo 9). Historical valuation is never computed: no
-    marcap history is guaranteed, so the numerator is always the LATEST marcap
-    observation. Two different marcaps on one trade date ->
+    Numerator: the latest l1b_price_daily marcap (KRX-backed; rows without a
+    marcap are skipped; close x shares back-computation is forbidden). The
+    numerator is the LATEST marcap on or before the snapshot as-of among
+    points supplied in the context. Two different marcaps on one trade date ->
     invalid_input/conflicting_values; marcap <= 0 ->
     invalid_input/invalid_market_cap (a listed company's market cap cannot be
     non-positive; that row is malformed).
-    Denominator policy per plan todo 12 (DELIBERATELY different from the
-    statements-layer ratios): denominator == 0 OR < 0 -> status "missing"
+    Denominator policy per plan todo 12 (DELIBERATELY different from ordinary
+    L2a ratios): denominator == 0 OR < 0 -> status "missing"
     (zero/negative_denominator). Negative earnings or equity are legitimate
     economic states that make the multiple meaningless; they are not malformed
     input. Flow denominators use the latest ANNUAL flow; equity uses the
     latest instant balance (a balance is a balance at any fiscal date).
     effective_date is the marcap trade date: that is what the value describes.
+    Layer is L2a: numerator and denominator both come from L1b facts.
     """
 
     code: str
     denominator: Term
     version: str = FORMULA_SET_VERSION
-    layer: IndicatorLayer = LAYER_MARKET
+    layer: IndicatorLayer = LAYER_L2A
 
     @property
     def terms(self) -> tuple[Term, ...]:

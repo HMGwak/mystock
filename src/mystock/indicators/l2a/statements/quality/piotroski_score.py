@@ -2,7 +2,7 @@
 
 The 8-condition logic lives entirely in this module (pure); only the generic
 term-resolution semantics (term evaluation, prior-year window, result
-assembly) and the referenced statements-layer ratio modules are imported.
+assembly) and the referenced L2a ratio modules are imported.
 
 v1 deviations from Piotroski's classic 9-item score, both deliberate:
 - Leverage item proxy: the classic definition is long-term debt / total
@@ -28,17 +28,19 @@ from decimal import Decimal
 from typing import Final
 
 from mystock.domain.identifiers import IndicatorStatus
-from mystock.indicators.l2a import (
-    asset_turnover_ratio,
-    current_ratio,
-    debt_to_equity_ratio,
+from mystock.indicators.l2a.statements.efficiency import asset_turnover_ratio
+from mystock.indicators.l2a.statements.profitability import (
     gross_profit_margin,
     return_on_assets,
+)
+from mystock.indicators.l2a.statements.solvency import (
+    current_ratio,
+    debt_to_equity_ratio,
 )
 from mystock.indicators.models import IndicatorContext, IndicatorResult
 from mystock.indicators.terms import (
     FORMULA_SET_VERSION,
-    LAYER_STATEMENTS,
+    LAYER_L2A,
     PRIOR_GAP_MAX_DAYS,
     PRIOR_GAP_MIN_DAYS,
     REASON_MISSING_METRIC,
@@ -193,7 +195,7 @@ class PiotroskiItemDefinition:
     code: str
     item_index: int
     version: str = FORMULA_SET_VERSION
-    layer: IndicatorLayer = LAYER_STATEMENTS
+    layer: IndicatorLayer = LAYER_L2A
 
     def compute(self, context: IndicatorContext) -> IndicatorResult:
         inputs = _fscore_inputs(context)
@@ -222,7 +224,7 @@ class PiotroskiScoreDefinition:
 
     code: str
     version: str = FORMULA_SET_VERSION
-    layer: IndicatorLayer = LAYER_STATEMENTS
+    layer: IndicatorLayer = LAYER_L2A
 
     def compute(self, context: IndicatorContext) -> IndicatorResult:
         inputs = _fscore_inputs(context)

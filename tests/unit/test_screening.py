@@ -33,7 +33,7 @@ from mystock.screening.models import (
 from mystock.screening.scorecards import DEFAULT_BALANCED
 from mystock.screening.service import ScreeningError, run_screen
 from mystock.storage.database import connect
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 TS = "2026-07-30T00:00:00+00:00"
 
@@ -41,7 +41,7 @@ TS = "2026-07-30T00:00:00+00:00"
 @pytest.fixture
 def db_conn(tmp_path: Path) -> sqlite3.Connection:
     conn = connect(tmp_path / "screen.db")
-    migrate(conn)
+    apply_schema(conn)
     yield conn
     conn.close()
 
@@ -66,9 +66,11 @@ def _add_corporation(conn: sqlite3.Connection, name: str) -> int:
         (corp_id, f"{abs(hash(name)) % 10**5:05d}0", name, TS),
     )
     conn.execute(
-        "INSERT INTO l1b_market_observation (security_id, trade_date, close_text,"
-        " market_cap_text, listed_shares_text, currency, observed_at)"
-        " VALUES (?, '2026-07-30', '1000', NULL, NULL, 'KRW', ?)",
+        "INSERT INTO l1b_price_daily (security_id, trade_date, open_text, high_text,"
+        " low_text, close_text, volume_text, amount_text, marcap_text,"
+        " listed_shares_text, source, first_ingested_at)"
+        " VALUES (?, '2026-07-30', NULL, NULL, NULL, '1000', NULL, NULL, NULL,"
+        " NULL, 'krx', ?)",
         (int(sec_cursor.lastrowid), TS),
     )
     return corp_id

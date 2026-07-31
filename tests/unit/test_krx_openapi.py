@@ -25,7 +25,7 @@ from mystock.ingestion.krx import (
     request_fingerprint,
 )
 from mystock.storage.database import connect
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "raw"
 DAY = date(2026, 7, 29)
@@ -35,7 +35,7 @@ T0 = "2026-07-30T01:00:00.000+00:00"
 @pytest.fixture
 def db_conn(tmp_path: Path):
     conn = connect(tmp_path / "db" / "mystock.db")
-    migrate(conn)
+    apply_schema(conn)
     yield conn
     conn.close()
 

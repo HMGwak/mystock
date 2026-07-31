@@ -25,7 +25,7 @@ from mystock.indicators.models import SnapshotSpec
 from mystock.indicators.service import recompute_indicators
 from mystock.ingestion.dart import DartClient, RawFileStore, ingest_dart_report
 from mystock.storage.database import connect
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 API_KEY = "integration-test-key-not-real"
 CORP_CODE = "00126380"
@@ -100,7 +100,7 @@ class ReportRouter:
 @pytest.fixture
 def db_conn(tmp_path: Path):
     conn = connect(tmp_path / "db" / "mystock.db")
-    migrate(conn)
+    apply_schema(conn)
     conn.execute(
         "INSERT INTO l1b_corporation (corp_code, corp_name, created_at) VALUES (?, ?, ?)",
         (CORP_CODE, "테스트기업", "2026-07-30T00:00:00.000Z"),

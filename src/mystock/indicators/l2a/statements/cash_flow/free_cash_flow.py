@@ -19,11 +19,10 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from mystock.domain.identifiers import IndicatorStatus
-from mystock.indicators.accounts import classify_sector
 from mystock.indicators.models import IndicatorContext, IndicatorResult, MetricObservation
 from mystock.indicators.terms import (
     FORMULA_SET_VERSION,
-    LAYER_STATEMENTS,
+    LAYER_L2A,
     REASON_MISSING_METRIC,
     REASON_NOT_APPLICABLE_SECTOR,
     IndicatorLayer,
@@ -32,6 +31,7 @@ from mystock.indicators.terms import (
     build_result,
     pick,
 )
+from mystock.reference.sectors import classify_sector
 
 _logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ class FcfDefinition:
 
     code: str
     version: str = FORMULA_SET_VERSION
-    layer: IndicatorLayer = LAYER_STATEMENTS
+    layer: IndicatorLayer = LAYER_L2A
 
     @property
     def terms(self) -> tuple[Term, ...]:

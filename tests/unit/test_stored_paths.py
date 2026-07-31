@@ -9,7 +9,7 @@ from pathlib import Path
 
 from mystock.ingestion.dart import FetchedPayload, RawFileStore, request_fingerprint
 from mystock.storage.database import resolve_stored_path, stored_path_text
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 
 def test_stored_path_text_relative_under_data_root(tmp_path: Path) -> None:
@@ -50,7 +50,7 @@ def _payload(body: bytes, params: dict[str, str]) -> FetchedPayload:
 def _db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
-    migrate(conn)
+    apply_schema(conn)
     conn.execute(
         "INSERT INTO l1a_ingestion_run (id, source, kind, started_at, finished_at, outcome)"
         " VALUES (1, 'dart', 'test', '2026-07-31', '2026-07-31', 'complete')"

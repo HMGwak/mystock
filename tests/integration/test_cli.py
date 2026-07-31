@@ -210,18 +210,12 @@ def test_ingest_dart_bootstrap(test_settings, fake_dart_client, monkeypatch, cap
 
 
 def test_ingest_market(test_settings, monkeypatch, capsys) -> None:
-    fake_fdr = SimpleNamespace(fetch_snapshot=lambda as_of: SimpleNamespace(records=[]))
-    monkeypatch.setattr(cli, "FdrClient", lambda: fake_fdr)
-    monkeypatch.setattr(cli, "persist_fetch", lambda *a, **k: 1)
     monkeypatch.setattr(
         cli,
-        "normalize_snapshot",
-        lambda conn, raw_id, day, records: SimpleNamespace(
-            inserted_rows=2600, flags=(), new_security_codes=()
-        ),
+        "_cmd_ingest_market_krx",
+        lambda rt, **kwargs: 0,
     )
     assert run_cli(["ingest", "market", "--date", "2024-01-02"]) == 0
-    assert "snapshot 2024-01-02" in capsys.readouterr().out
 
 
 def test_update(test_settings, fake_dart_client, monkeypatch, capsys) -> None:
@@ -239,16 +233,7 @@ def test_update(test_settings, fake_dart_client, monkeypatch, capsys) -> None:
             pages_fetched=1, new_filings=(), already_known=5
         ),
     )
-    fake_fdr = SimpleNamespace(fetch_snapshot=lambda as_of: SimpleNamespace(records=[]))
-    monkeypatch.setattr(cli, "FdrClient", lambda: fake_fdr)
-    monkeypatch.setattr(cli, "persist_fetch", lambda *a, **k: 1)
-    monkeypatch.setattr(
-        cli,
-        "normalize_snapshot",
-        lambda conn, raw_id, day, records: SimpleNamespace(
-            inserted_rows=10, flags=(), new_security_codes=()
-        ),
-    )
+    monkeypatch.setattr(cli, "_cmd_ingest_market_krx", lambda rt, **kwargs: 0)
     assert run_cli(["update"]) == 0
     out = capsys.readouterr().out
     assert "update summary" in out and "filings ingested" in out
@@ -280,16 +265,7 @@ def test_update_chains_compute_on_new_filings(
         ),
     )
     monkeypatch.setattr(cli, "ingest_dart_report", lambda *a, **k: None)
-    fake_fdr = SimpleNamespace(fetch_snapshot=lambda as_of: SimpleNamespace(records=[]))
-    monkeypatch.setattr(cli, "FdrClient", lambda: fake_fdr)
-    monkeypatch.setattr(cli, "persist_fetch", lambda *a, **k: 1)
-    monkeypatch.setattr(
-        cli,
-        "normalize_snapshot",
-        lambda conn, raw_id, day, records: SimpleNamespace(
-            inserted_rows=10, flags=(), new_security_codes=()
-        ),
-    )
+    monkeypatch.setattr(cli, "_cmd_ingest_market_krx", lambda rt, **kwargs: 0)
     calls: list[str] = []
     monkeypatch.setattr(
         cli,

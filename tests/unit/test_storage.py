@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from mystock.storage import database, migrations
+from mystock.storage import database, schema
 from mystock.storage.database import backup, connect
-from mystock.storage.migrations import MigrationError, migrate
+from mystock.storage.schema import SchemaError, apply_schema
 
 EXPECTED_TABLES = {
     "meta_schema_migration",
@@ -62,7 +62,7 @@ def insert_raw_file(conn: sqlite3.Connection) -> int:
 
 def test_fresh_db_migrates_fully(tmp_path: Path) -> None:
     conn = connect(tmp_path / "db" / "mystock.db")
-    applied = migrate(conn)
+    applied = apply_schema(conn)
 
     assert [f.path.name for f in applied] == [
         "0001_initial.sql",
@@ -81,19 +81,19 @@ def test_fresh_db_migrates_fully(tmp_path: Path) -> None:
     assert len(rows) == 5
     assert rows[0][0] == "0001"
     assert rows[0][1] == "initial"
-    assert rows[0][2] == migrations.discover()[0].sha256
+    assert rows[0][2] == schema.discover()[0].sha256
     assert rows[1][0] == "0002"
     assert rows[1][1] == "layer_prefixes"
-    assert rows[1][2] == migrations.discover()[1].sha256
+    assert rows[1][2] == schema.discover()[1].sha256
     assert rows[2][0] == "0003"
     assert rows[2][1] == "price_daily"
-    assert rows[2][2] == migrations.discover()[2].sha256
+    assert rows[2][2] == schema.discover()[2].sha256
     assert rows[3][0] == "0004"
     assert rows[3][1] == "krx_source"
-    assert rows[3][2] == migrations.discover()[3].sha256
+    assert rows[3][2] == schema.discover()[3].sha256
     assert rows[4][0] == "0005"
     assert rows[4][1] == "quota_unlimited"
-    assert rows[4][2] == migrations.discover()[4].sha256
+    assert rows[4][2] == schema.discover()[4].sha256
 
     # pragmas as required
     assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
@@ -105,9 +105,9 @@ def test_fresh_db_migrates_fully(tmp_path: Path) -> None:
 def test_rerun_is_noop(tmp_path: Path) -> None:
     db_path = tmp_path / "db" / "mystock.db"
     conn = connect(db_path)
-    migrate(conn)
+    apply_schema(conn)
 
-    second = migrate(conn)
+    second = apply_schema(conn)
     assert second == []
     # still exactly four recorded migrations, and no backup copies were made
     assert conn.execute("SELECT COUNT(*) FROM meta_schema_migration").fetchone()[0] == 5
@@ -118,32 +118,32 @@ def test_rerun_is_noop(tmp_path: Path) -> None:
 
 def test_tampered_migration_refused(tmp_path: Path) -> None:
     # Work on a copy of the migrations dir so the real file is never touched.
-    dir_copy = tmp_path / "migrations"
-    shutil.copytree(migrations.MIGRATIONS_DIR, dir_copy)
+    dir_copy = tmp_path / "schema_versions"
+    shutil.copytree(schema.SCHEMA_DIR, dir_copy)
 
     conn = connect(tmp_path / "db" / "mystock.db")
-    migrate(conn, migrations_dir=dir_copy)
+    apply_schema(conn, schema_dir=dir_copy)
 
     target = dir_copy / "0001_initial.sql"
     target.write_text(target.read_text(encoding="utf-8") + "\n-- tampered\n", encoding="utf-8")
 
-    with pytest.raises(MigrationError, match="checksum changed"):
-        migrate(conn, migrations_dir=dir_copy)
+    with pytest.raises(SchemaError, match="checksum changed"):
+        apply_schema(conn, schema_dir=dir_copy)
     conn.close()
 
 
 def test_pending_migration_applies_and_backs_up(tmp_path: Path) -> None:
-    dir_copy = tmp_path / "migrations"
-    shutil.copytree(migrations.MIGRATIONS_DIR, dir_copy)
+    dir_copy = tmp_path / "schema_versions"
+    shutil.copytree(schema.SCHEMA_DIR, dir_copy)
 
     db_path = tmp_path / "db" / "mystock.db"
     conn = connect(db_path)
-    migrate(conn, migrations_dir=dir_copy)
+    apply_schema(conn, schema_dir=dir_copy)
 
     (dir_copy / "0006_second.sql").write_text(
         "CREATE TABLE second_probe (id INTEGER PRIMARY KEY) STRICT;\n", encoding="utf-8"
     )
-    applied = migrate(conn, migrations_dir=dir_copy)
+    applied = apply_schema(conn, schema_dir=dir_copy)
 
     assert [f.path.name for f in applied] == ["0006_second.sql"]
     assert "second_probe" in table_names(conn)
@@ -156,8 +156,8 @@ def test_pending_migration_applies_and_backs_up(tmp_path: Path) -> None:
 
 def test_bookkeeping_table_renamed_by_0002(tmp_path: Path) -> None:
     """A DB that applied 0001 (schema_migration) records 0002 in meta_schema_migration."""
-    dir_copy = tmp_path / "migrations"
-    shutil.copytree(migrations.MIGRATIONS_DIR, dir_copy)
+    dir_copy = tmp_path / "schema_versions"
+    shutil.copytree(schema.SCHEMA_DIR, dir_copy)
     layer_prefixes = (dir_copy / "0002_layer_prefixes.sql").read_bytes()
     (dir_copy / "0002_layer_prefixes.sql").unlink()
     # 0003 references l1b_security, which only exists after the 0002 renames;
@@ -171,7 +171,7 @@ def test_bookkeeping_table_renamed_by_0002(tmp_path: Path) -> None:
     (dir_copy / "0005_quota_unlimited.sql").unlink()
 
     conn = connect(tmp_path / "db" / "mystock.db")
-    migrate(conn, migrations_dir=dir_copy)
+    apply_schema(conn, schema_dir=dir_copy)
     # pre-0002 state: bookkeeping lives under the old name, tables unprefixed
     assert conn.execute("SELECT COUNT(*) FROM schema_migration").fetchone()[0] == 1
     assert "raw_file" in table_names(conn)
@@ -180,7 +180,7 @@ def test_bookkeeping_table_renamed_by_0002(tmp_path: Path) -> None:
     (dir_copy / "0003_price_daily.sql").write_bytes(price_daily)
     (dir_copy / "0004_krx_source.sql").write_bytes(krx_source)
     (dir_copy / "0005_quota_unlimited.sql").write_bytes(quota_unlimited)
-    applied = migrate(conn, migrations_dir=dir_copy)
+    applied = apply_schema(conn, schema_dir=dir_copy)
 
     assert [f.path.name for f in applied] == [
         "0002_layer_prefixes.sql",
@@ -200,18 +200,18 @@ def test_bookkeeping_table_renamed_by_0002(tmp_path: Path) -> None:
 
 def test_0003_applies_on_0002_db_and_is_immutable(tmp_path: Path) -> None:
     """A DB at 0002 applies 0003 cleanly; tampering with 0003 is refused."""
-    dir_copy = tmp_path / "migrations"
-    shutil.copytree(migrations.MIGRATIONS_DIR, dir_copy)
+    dir_copy = tmp_path / "schema_versions"
+    shutil.copytree(schema.SCHEMA_DIR, dir_copy)
     price_daily = (dir_copy / "0003_price_daily.sql").read_bytes()
     (dir_copy / "0003_price_daily.sql").unlink()
 
     db_path = tmp_path / "db" / "mystock.db"
     conn = connect(db_path)
-    migrate(conn, migrations_dir=dir_copy)
+    apply_schema(conn, schema_dir=dir_copy)
     assert "l1b_price_daily" not in table_names(conn)
 
     (dir_copy / "0003_price_daily.sql").write_bytes(price_daily)
-    applied = migrate(conn, migrations_dir=dir_copy)
+    applied = apply_schema(conn, schema_dir=dir_copy)
     assert [f.path.name for f in applied] == ["0003_price_daily.sql"]
     assert "l1b_price_daily" in table_names(conn)
     # PK + trade_date index exist
@@ -226,18 +226,18 @@ def test_0003_applies_on_0002_db_and_is_immutable(tmp_path: Path) -> None:
     assert len(list(db_path.parent.glob("*.backup-*"))) == 1
 
     # rerun is a no-op; tampering with the applied file is refused
-    assert migrate(conn, migrations_dir=dir_copy) == []
+    assert apply_schema(conn, schema_dir=dir_copy) == []
     target = dir_copy / "0003_price_daily.sql"
     target.write_text(target.read_text(encoding="utf-8") + "\n-- tampered\n", encoding="utf-8")
-    with pytest.raises(MigrationError, match="checksum changed"):
-        migrate(conn, migrations_dir=dir_copy)
+    with pytest.raises(SchemaError, match="checksum changed"):
+        apply_schema(conn, schema_dir=dir_copy)
     conn.close()
 
 
 def test_price_daily_first_write_wins(tmp_path: Path) -> None:
     """INSERT OR IGNORE: the PK rejects duplicates and the first row survives."""
     conn = connect(tmp_path / "db" / "mystock.db")
-    migrate(conn)
+    apply_schema(conn)
     conn.execute(
         "INSERT INTO l1b_security (id, corporation_id, stock_code, security_name, created_at)"
         " VALUES (1, NULL, '005930', '삼성전자', '2026-07-31T00:00:00.000Z')"
@@ -275,7 +275,7 @@ def test_price_daily_first_write_wins(tmp_path: Path) -> None:
 
 def test_raw_file_update_and_delete_blocked(tmp_path: Path) -> None:
     conn = connect(tmp_path / "db" / "mystock.db")
-    migrate(conn)
+    apply_schema(conn)
     raw_id = insert_raw_file(conn)
 
     with pytest.raises(sqlite3.IntegrityError, match="immutable"):
@@ -289,7 +289,7 @@ def test_raw_file_update_and_delete_blocked(tmp_path: Path) -> None:
 
 def test_backup_helper_roundtrip(tmp_path: Path) -> None:
     conn = connect(tmp_path / "db" / "mystock.db")
-    migrate(conn)
+    apply_schema(conn)
     dest = backup(conn, tmp_path / "copy" / "backup.db")
     assert dest.exists() and dest.stat().st_size > 0
 
@@ -309,6 +309,6 @@ def test_connect_rejects_bad_path(tmp_path: Path) -> None:
 def test_database_file_memory() -> None:
     conn = connect(":memory:")
     assert database.database_file(conn) is None
-    migrate(conn)  # in-memory: migrates without touching the filesystem
+    apply_schema(conn)  # in-memory: migrates without touching the filesystem
     assert table_names(conn) == EXPECTED_TABLES
     conn.close()

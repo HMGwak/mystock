@@ -28,7 +28,7 @@ from mystock.indicators.models import SnapshotSpec
 from mystock.indicators.service import recompute_indicators
 from mystock.indicators.terms import ValuationDefinition
 from mystock.storage.database import connect
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 AS_OF = datetime(2026, 7, 1, tzinfo=UTC)
 NOW = datetime(2026, 7, 30, 12, 0, tzinfo=UTC)
@@ -258,17 +258,21 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
         _is({"revenue": "500", "net_income": "50"}),
     )
 
-    # Market observations for corp1's security (latest trade date 2026-06-30).
+    # KRX-backed daily prices for corp1's security (latest trade date 2026-06-30).
     conn.execute(
-        "INSERT INTO l1b_market_observation (security_id, trade_date, close_text,"
-        " market_cap_text, listed_shares_text, currency, observed_at)"
-        " VALUES (?, '2026-06-29', '90', '3500', '40', 'KRW', '2026-06-29T09:00:00.000Z')",
+        "INSERT INTO l1b_price_daily (security_id, trade_date, open_text, high_text,"
+        " low_text, close_text, volume_text, amount_text, marcap_text,"
+        " listed_shares_text, source, first_ingested_at)"
+        " VALUES (?, '2026-06-29', NULL, NULL, NULL, '90', NULL, NULL, '3500',"
+        " '40', 'krx', '2026-06-29T09:00:00.000Z')",
         (security,),
     )
     conn.execute(
-        "INSERT INTO l1b_market_observation (security_id, trade_date, close_text,"
-        " market_cap_text, listed_shares_text, currency, observed_at)"
-        " VALUES (?, '2026-06-30', '91', '3600', '40', 'KRW', '2026-06-30T09:00:00.000Z')",
+        "INSERT INTO l1b_price_daily (security_id, trade_date, open_text, high_text,"
+        " low_text, close_text, volume_text, amount_text, marcap_text,"
+        " listed_shares_text, source, first_ingested_at)"
+        " VALUES (?, '2026-06-30', NULL, NULL, NULL, '91', NULL, NULL, '3600',"
+        " '40', 'krx', '2026-06-30T09:00:00.000Z')",
         (security,),
     )
 
@@ -320,7 +324,7 @@ def _seed(conn: sqlite3.Connection, *, amended: bool = False) -> dict[str, int]:
 @pytest.fixture
 def db_conn(tmp_path: Path):
     conn = connect(tmp_path / "db" / "mystock.db")
-    migrate(conn)
+    apply_schema(conn)
     yield conn
     conn.close()
 
@@ -382,7 +386,7 @@ def test_run_publishes_expected_indicators(db_conn: sqlite3.Connection) -> None:
     roe_refs = json.loads(corp1_fundamentals["return_on_equity"][3])
     assert roe_refs["account_value_ids"], "roe must carry L1 provenance"
     per_refs = json.loads(corp1_security["price_to_earnings_ratio"][3])
-    assert per_refs["market_observation_ids"], "per must reference the marcap row"
+    assert per_refs["price_daily_rowids"], "per must reference the price_daily row"
 
     # corp2 (no profile/security): fundamentals only, industry None -> non-financial,
     # no security-kind rows, run still complete.
@@ -400,7 +404,7 @@ def test_millisecond_ingestion_time_is_visible_before_microsecond_cutoff(
         "UPDATE l1b_filing SET created_at = '2026-07-30T12:00:00.123Z'"
     )
     db_conn.execute(
-        "UPDATE l1b_market_observation SET observed_at = '2026-07-30T12:00:00.123Z'"
+        "UPDATE l1b_price_daily SET first_ingested_at = '2026-07-30T12:00:00.123Z'"
     )
     db_conn.commit()
     snapshot = SnapshotSpec(
@@ -475,7 +479,7 @@ def test_amendment_after_as_of_is_invisible(db_conn: sqlite3.Connection) -> None
     ).fetchone()[0]
     clean_path = Path(db_conn.execute("PRAGMA database_list").fetchone()[2]).parent / "clean.db"
     clean = connect(clean_path)
-    migrate(clean)
+    apply_schema(clean)
     _seed(clean, amended=False)
     clean_run = recompute_indicators(clean, _snapshot(), now=lambda: NOW)
     clean_fingerprint = clean.execute(

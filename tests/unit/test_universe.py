@@ -22,16 +22,16 @@ from pathlib import Path
 
 import pytest
 
+from mystock.reference.sectors import is_financial
 from mystock.screening.scorecards import DEFAULT_BALANCED
 from mystock.screening.service import run_screen
 from mystock.screening.universe import (
     Universe,
     build_default_universe,
     classify_preferred,
-    is_financial,
 )
 from mystock.storage.database import connect
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 TS = "2026-07-30T00:00:00+00:00"
 SNAPSHOT_DATE = "2026-07-30"
@@ -40,7 +40,7 @@ SNAPSHOT_DATE = "2026-07-30"
 @pytest.fixture
 def db_conn(tmp_path: Path) -> sqlite3.Connection:
     conn = connect(tmp_path / "universe.db")
-    migrate(conn)
+    apply_schema(conn)
     yield conn
     conn.close()
 
@@ -81,9 +81,10 @@ def _add_security(
     )
     if snapshot_date is not None:
         conn.execute(
-            "INSERT INTO l1b_market_observation (security_id, trade_date, close_text,"
-            " market_cap_text, listed_shares_text, currency, observed_at)"
-            " VALUES (?, ?, '1000', NULL, NULL, 'KRW', ?)",
+            "INSERT INTO l1b_price_daily (security_id, trade_date, open_text, high_text,"
+            " low_text, close_text, volume_text, amount_text, marcap_text,"
+            " listed_shares_text, source, first_ingested_at)"
+            " VALUES (?, ?, NULL, NULL, NULL, '1000', NULL, NULL, NULL, NULL, 'krx', ?)",
             (int(cursor.lastrowid), snapshot_date, TS),
         )
 

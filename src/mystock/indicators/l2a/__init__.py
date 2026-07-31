@@ -1,8 +1,12 @@
-"""Statements-layer (L2a) indicator modules: one pure calculator per indicator.
+"""L2a: first-order indicators derived from L1b facts.
 
-Every module exposes DEFINITION (code, layer, required input terms with
-period semantics) and compute(context) -> IndicatorResult. Modules are pure:
-no DB, network, clock, or file IO - the compute engine supplies the
-IndicatorContext, they return the result. Shared term-resolution semantics
-live in indicators/terms.py and are never duplicated here.
+Layout (category packages under statements/ and price/):
+
+  statements/profitability|solvency|efficiency|growth|cash_flow|quality
+  price/valuation
+
+Each leaf module exposes DEFINITION + pure compute(context). Shared term
+semantics live in indicators/terms.py. Callers import leaf modules by their
+full path (see indicators/catalog.py and the tests) - this package has no
+re-exports.
 """

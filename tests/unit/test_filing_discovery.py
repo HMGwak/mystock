@@ -31,7 +31,7 @@ from mystock.ingestion.dart import (
     request_fingerprint,
 )
 from mystock.storage.database import connect
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 API_KEY = "unit-test-dart-key-0123456789abcdef"  # fake; must never be persisted
 FIXED_DAY = date(2026, 7, 30)
@@ -72,7 +72,7 @@ def make_settings(tmp_path: Path) -> Settings:
 @pytest.fixture
 def conn(tmp_path: Path) -> sqlite3.Connection:
     connection = connect(tmp_path / "db" / "mystock.db")
-    migrate(connection)
+    apply_schema(connection)
     yield connection
     connection.close()
 

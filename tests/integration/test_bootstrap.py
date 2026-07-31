@@ -23,7 +23,7 @@ from pydantic import SecretStr
 from mystock.config import Settings
 from mystock.ingestion.dart import BootstrapResult, DartClient, RawFileStore, bootstrap_dart
 from mystock.storage.database import connect
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 API_KEY = "bootstrap-test-key-not-real"
 FIXED_DAY = date(2026, 7, 30)
@@ -167,7 +167,7 @@ def _seed_universe(conn: sqlite3.Connection) -> None:
 @pytest.fixture
 def db_conn(tmp_path: Path):
     conn = connect(tmp_path / "db" / "mystock.db")
-    migrate(conn)
+    apply_schema(conn)
     _seed_universe(conn)
     yield conn
     conn.close()

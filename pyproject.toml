@@ -7,8 +7,6 @@ dependencies = [
     "httpx",
     "pydantic",
     "pydantic-settings",
-    "finance-datareader",
-    "pandas",
 ]
 
 [project.scripts]

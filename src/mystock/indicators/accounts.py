@@ -22,22 +22,12 @@ label drives not_applicable judgments downstream (todos 11/12/15).
 """
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Final, Literal, get_args
 
 from mystock.domain.facts import FinancialFact
-from mystock.storage.naming_registry import (
-    CANONICAL_REGISTRY,
-    DEFAULT_MAPPING_DB_PATH,
-    load_registry,
-)
+from mystock.storage.naming_registry import load_registry
 
 ACCOUNT_MAP_VERSION: Final = "1"
-
-# Frozen fallback mirror of mapping.db canonical_metric (see
-# storage/naming_registry.py); AccountResolver construction loads the
-# registry and asserts it equals this fallback.
-CANONICAL_REGISTRY_FALLBACK: Final = CANONICAL_REGISTRY
 
 CanonicalMetric = Literal[
     "total_assets",
@@ -58,11 +48,6 @@ CanonicalMetric = Literal[
 ]
 
 CANONICAL_METRICS: Final[tuple[CanonicalMetric, ...]] = get_args(CanonicalMetric)
-
-Sector = Literal["financial", "non_financial"]
-
-# KSIC divisions 64 (금융업), 65 (보험 및 연금업), 66 (금융·보험 보조업).
-FINANCIAL_KSIC_DIVISIONS: Final = frozenset({"64", "65", "66"})
 
 ResolutionStatus = Literal["resolved", "unresolved"]
 MatchedBy = Literal["standard_id", "alias"]
@@ -129,14 +114,6 @@ ALIAS_ENTRIES: Final[tuple[tuple[str, str, CanonicalMetric], ...]] = (
 )
 
 
-def classify_sector(industry_code: str | None) -> Sector:
-    """KSIC industry_code -> sector. Divisions 64-66 are financial."""
-    if not industry_code:
-        return "non_financial"
-    code = industry_code.strip()
-    return "financial" if code[:2] in FINANCIAL_KSIC_DIVISIONS else "non_financial"
-
-
 @dataclass(frozen=True)
 class AccountResolution:
     """Outcome of resolving one fact against the account map.
@@ -156,10 +133,9 @@ class AccountResolution:
 class AccountResolver:
     """Versioned resolver. Instances are immutable after construction.
 
-    Construction loads the canonical_metric registry from mapping.db
-    (bootstrap-creating it from the frozen fallback when missing) and
-    REJECTS any standard-id/alias entry targeting an unregistered code:
-    the registry is the only source of canonical names.
+    Construction loads the canonical metric registry from the package JSON
+    (``storage/ref/canonical_metrics.json``) and REJECTS any standard-id/alias
+    entry targeting an unregistered code.
     """
 
     version: Final = ACCOUNT_MAP_VERSION
@@ -168,11 +144,8 @@ class AccountResolver:
         self,
         standard_id_entries: tuple[tuple[str, str, CanonicalMetric], ...] = STANDARD_ID_ENTRIES,
         alias_entries: tuple[tuple[str, str, CanonicalMetric], ...] = ALIAS_ENTRIES,
-        mapping_db_path: Path = DEFAULT_MAPPING_DB_PATH,
     ) -> None:
-        # load_registry bootstrap-creates mapping.db from the frozen fallback
-        # when missing and asserts the table equals the fallback.
-        registered = frozenset(row.code for row in load_registry(mapping_db_path))
+        registered = frozenset(row.code for row in load_registry())
         self._standard_ids = self._build_table(standard_id_entries, "standard id", registered)
         self._aliases = self._build_table(alias_entries, "alias", registered)
 

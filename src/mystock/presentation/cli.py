@@ -4,7 +4,7 @@ Subcommands:
 
     ingest corplist                     corpCode.xml + company.json profiles
     ingest dart [--years Y0-Y1] [--corp CODE]
-    ingest market [--date D] [--ohlcv-from Y] [--krx-from Y] [--krx-to D]
+    ingest market [--date D] [--krx-from Y] [--krx-to D]
     update                              incremental: corplist refresh + filing
                                         discovery + new filings + today's market
     compute [--as-of TS]                full indicator recompute
@@ -49,27 +49,13 @@ from mystock.ingestion.dart import (
     ingest_corplist,
     ingest_dart_report,
     latest_ingestion_runs,
-    listed_stock_codes,
 )
 from mystock.ingestion.krx import (
-    MARKETS,
     KrxApiError,
     KrxAuthError,
     KrxOpenApiClient,
-    ingested_fingerprints,
-    krx_file_path,
-    normalize_krx_bydd,
-    persist_krx_fetch,
-    request_fingerprint,
+    backfill_bydd,
 )
-from mystock.ingestion.market import (
-    FdrClient,
-    MarketSourceError,
-    ohlcv_file_path,
-    persist_fetch,
-    snapshot_file_path,
-)
-from mystock.ingestion.normalize_market import normalize_ohlcv, normalize_snapshot
 from mystock.screening.scorecards import SCORECARDS
 from mystock.screening.service import (
     ScreeningError,
@@ -79,7 +65,7 @@ from mystock.screening.service import (
     run_screen,
 )
 from mystock.storage.database import connect
-from mystock.storage.migrations import migrate
+from mystock.storage.schema import apply_schema
 
 KST = ZoneInfo("Asia/Seoul")
 UPDATE_LOOKBACK_DAYS = 7  # filing discovery window for `update`
@@ -97,10 +83,10 @@ class _Runtime:
 
 
 def _open_runtime() -> _Runtime:
-    """Load settings, open the DB and apply pending migrations."""
+    """Load settings, open the DB and apply pending schema versions."""
     settings = Settings()
     conn = connect(settings.db_path)
-    migrate(conn)
+    apply_schema(conn)
     return _Runtime(settings=settings, conn=conn)
 
 
@@ -294,88 +280,31 @@ def _ingest_dart_single_corp(
     return 0
 
 
-def _month_windows(start: date, end: date) -> list[tuple[date, date]]:
-    """[start, end] split into calendar-month windows."""
-    windows: list[tuple[date, date]] = []
-    cursor = start
-    while cursor <= end:
-        if cursor.month == 12:
-            month_end = date(cursor.year, 12, 31)
-        else:
-            month_end = date(cursor.year, cursor.month + 1, 1) - timedelta(days=1)
-        windows.append((cursor, min(month_end, end)))
-        cursor = month_end + timedelta(days=1)
-    return windows
-
-
-def _ingest_market_snapshot(rt: _Runtime, client: FdrClient, day: date) -> str:
-    fetch = client.fetch_snapshot(as_of=day)
-    raw_id = persist_fetch(
-        rt.conn,
-        fetch,
-        file_path=snapshot_file_path(rt.settings.l1_market_snapshots_dir, day),
-        kind="snapshot",
-        data_root=rt.settings.data_root,
-    )
-    result = normalize_snapshot(rt.conn, raw_id, day, fetch.records)
-    return (
-        f"{result.inserted_rows} rows (l1a_raw_file={int(raw_id)},"
-        f" flags={len(result.flags)}, new_codes={len(result.new_security_codes)})"
-    )
-
-
-def _cmd_ingest_market_krx(rt: _Runtime, year_from: int, to_date: date | None) -> int:
-    """KRX OpenAPI historical backfill: 2 calls/day (KOSPI+KOSDAQ), sequential.
-
-    Resume-safe: a (market, day) is done when its request_fingerprint exists in
-    l1a_raw_file (source='krx'); already-ingested days cost zero network calls.
-    Non-trading days return 0 rows and are persisted (so resume skips them).
-    Iteration is NEWEST-first (end -> start): fresh data lands first, and a
-    previously-loaded prefix is simply skipped (0 calls) when reached.
-    """
+def _cmd_ingest_market_krx(
+    rt: _Runtime,
+    *,
+    year_from: int | None,
+    from_date: date | None,
+    to_date: date | None,
+) -> int:
+    """Resolve the --date/--krx-from/--krx-to args into a day range and collect."""
     key = rt.settings.krx_api_key
     if key is None:
         print("KRX_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
         return 2
-    start = date(year_from, 1, 1)
     end = min(to_date or datetime.now(KST).date(), datetime.now(KST).date())
+    if from_date is not None:
+        start = from_date
+    elif year_from is not None:
+        start = date(year_from, 1, 1)
+    else:
+        start = end  # single day (today / --date)
     if start > end:
         print(f"백필 범위 오류: {start} > {end}", file=sys.stderr)
         return 2
-    known = ingested_fingerprints(rt.conn)
-    fetched = skipped = normalized_rows = 0
     try:
         with KrxOpenApiClient(key.get_secret_value()) as client:
-            day = end
-            day_index = 0
-            total_days = (end - start).days + 1
-            while day >= start:
-                day_index += 1
-                for market in MARKETS:
-                    fingerprint = request_fingerprint(market, day)
-                    if fingerprint in known:
-                        skipped += 1
-                        continue
-                    fetch = client.fetch_bydd(market, day)
-                    raw_id = persist_krx_fetch(
-                        rt.conn,
-                        fetch,
-                        file_path=krx_file_path(
-                            rt.settings.l1_market_krx_openapi_dir, market, day
-                        ),
-                        data_root=rt.settings.data_root,
-                    )
-                    known.add(fingerprint)
-                    fetched += 1
-                    if fetch.rows:
-                        result = normalize_krx_bydd(rt.conn, raw_id, day, fetch.rows)
-                        normalized_rows += result.inserted_rows + result.null_filled_rows
-                if day_index % 50 == 0 or day == start:
-                    print(
-                        f"krx backfill {day.isoformat()} ({day_index}/{total_days} days):"
-                        f" {fetched} fetched, {skipped} skipped, {normalized_rows} rows"
-                    )
-                day -= timedelta(days=1)
+            result = backfill_bydd(rt.conn, client, rt.settings, start=start, end=end)
     except KrxAuthError as exc:
         print(f"KRX 인증 실패: {exc}", file=sys.stderr)
         return 2
@@ -383,51 +312,26 @@ def _cmd_ingest_market_krx(rt: _Runtime, year_from: int, to_date: date | None) -
         print(f"KRX 수집 실패: {exc}", file=sys.stderr)
         return 2
     print(
-        f"krx done: {fetched} fetched, {skipped} skipped (already ingested),"
-        f" {normalized_rows} rows written"
+        f"krx done: {result.fetched} fetched, {result.skipped} skipped (already ingested),"
+        f" {result.normalized_rows} rows written"
     )
     return 0
 
 
 def _cmd_ingest_market(args: argparse.Namespace) -> int:
+    """시세 수집은 KRX OpenAPI만 사용 (FDR 경로 제거)."""
     rt = _open_runtime()
-    if args.krx_from is not None:
-        return _cmd_ingest_market_krx(rt, args.krx_from, args.krx_to)
-    day = args.date or datetime.now(KST).date()
-    client = FdrClient()
-    try:
-        summary = _ingest_market_snapshot(rt, client, day)
-    except MarketSourceError as exc:
-        print(f"시세 스냅샷 수집 실패: {exc}", file=sys.stderr)
-        return 2
-    print(f"snapshot {day.isoformat()}: {summary}")
-
-    if args.ohlcv_from is not None:
-        codes = listed_stock_codes(rt.conn)
-        windows = _month_windows(date(args.ohlcv_from, 1, 1), day)
-        print(f"ohlcv backfill: {len(codes)} codes x {len(windows)} months")
-        ok = failed = 0
-        for code in codes:
-            for window_start, window_end in windows:
-                try:
-                    fetch = client.fetch_ohlcv(code, window_start, window_end)
-                    raw_id = persist_fetch(
-                        rt.conn,
-                        fetch,
-                        file_path=ohlcv_file_path(
-                            rt.settings.l1_market_ohlcv_dir, code, window_start
-                        ),
-                        kind="ohlcv",
-                        data_root=rt.settings.data_root,
-                    )
-                    normalize_ohlcv(rt.conn, raw_id, code, fetch.records)
-                except MarketSourceError as exc:
-                    failed += 1
-                    print(f"  ! ohlcv {code} {window_start}: {exc}", file=sys.stderr)
-                    continue
-                ok += 1
-        print(f"ohlcv done: {ok} fetched, {failed} failed")
-    return 0
+    day = args.date  # optional single-day end bound
+    year_from = args.krx_from
+    if year_from is None and day is None:
+        # Default: fetch today's KRX session(s) only.
+        return _cmd_ingest_market_krx(rt, year_from=None, from_date=None, to_date=None)
+    if year_from is not None:
+        return _cmd_ingest_market_krx(
+            rt, year_from=year_from, from_date=None, to_date=args.krx_to or day
+        )
+    # --date D without --krx-from: that single calendar day.
+    return _cmd_ingest_market_krx(rt, year_from=None, from_date=day, to_date=day)
 
 
 def _cmd_update(_args: argparse.Namespace) -> int:
@@ -474,11 +378,11 @@ def _cmd_update(_args: argparse.Namespace) -> int:
                     print(f"  ! {filing.corp_code} {filing.receipt_no}: {exc}", file=sys.stderr)
         except QuotaExhausted as exc:
             print(f"일일 API 쿼터 소진: {exc} (수집된 부분은 저장됐습니다)")
-    try:
-        summary = _ingest_market_snapshot(rt, FdrClient(), today)
-        print(f"market snapshot {today.isoformat()}: {summary}")
-    except MarketSourceError as exc:
-        print(f"  ! 시세 스냅샷 수집 실패 (무시하고 계속): {exc}", file=sys.stderr)
+    krx_rc = _cmd_ingest_market_krx(
+        rt, year_from=None, from_date=today, to_date=today
+    )
+    if krx_rc != 0:
+        print("  ! 오늘 KRX 시세 수집 실패 (무시하고 계속)", file=sys.stderr)
     _print_kv(
         "update summary:",
         (
@@ -629,25 +533,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_dart.add_argument("--corp", metavar="CODE", help="단일 corp_code만 수집")
     p_dart.set_defaults(handler=_cmd_ingest_dart)
 
-    p_market = ingest_sub.add_parser("market", help="시세 수집 (KRX-MARCAP 스냅샷 + OHLCV)")
-    p_market.add_argument("--date", type=_date_arg, metavar="D", help="스냅샷 기준일 (기본: 오늘)")
+    p_market = ingest_sub.add_parser(
+        "market", help="시세 수집 (KRX OpenAPI 일별; 시장당 1콜/일, 재개 가능)"
+    )
     p_market.add_argument(
-        "--ohlcv-from",
-        type=int,
-        metavar="Y",
-        help="해당 연도 1월부터 전 종목 OHLCV 백필",
+        "--date",
+        type=_date_arg,
+        metavar="D",
+        help="단일 일자만 수집 (기본: 오늘 하루)",
     )
     p_market.add_argument(
         "--krx-from",
         type=int,
         metavar="Y",
-        help="해당 연도 1월 1일부터 KRX OpenAPI 일별 시세 백필 (시장당 1콜/일)",
+        help="해당 연도 1월 1일부터 일별 백필 (미지정 시 --date 또는 오늘 하루)",
     )
     p_market.add_argument(
         "--krx-to",
         type=_date_arg,
         metavar="D",
-        help="KRX OpenAPI 백필 종료일 (기본: 오늘)",
+        help="백필 종료일 (기본: 오늘; --date 와 함께 쓸 수 있음)",
     )
     p_market.set_defaults(handler=_cmd_ingest_market)
 
@@ -666,10 +571,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_compute.add_argument(
         "--layer",
-        choices=("all", "statements", "market"),
+        choices=("all", "l2a", "l2b"),
         default="all",
-        help="발행할 지표 레이어: statements=L2a(재무제표 유래만, security-subject 0건),"
-        " market=L2b(price_to_* 만), all=전체 (기본)",
+        help="발행할 지표 레이어: l2a=L1b 1차 파생(재무+시세 포함, price_to_* 포함),"
+        " l2b=2차 파생/비-L1b(v1 비어 있음), all=전체 (기본)",
     )
     p_compute.set_defaults(handler=_cmd_compute)
 
@@ -685,7 +590,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Shared entry point for `mystock`, `python -m mystock`, and `python main.py`."""
+    """Shared entry point for `mystock` and `python -m mystock`."""
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

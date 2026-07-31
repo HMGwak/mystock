@@ -10,8 +10,8 @@ from mystock.indicators.accounts import (
     ACCOUNT_MAP_VERSION,
     CANONICAL_METRICS,
     AccountResolver,
-    classify_sector,
 )
+from mystock.reference.sectors import classify_sector
 
 
 def make_fact(
