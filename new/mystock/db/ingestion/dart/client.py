@@ -6,10 +6,8 @@ every call. Endpoints implemented here:
   corpCode.xml            ZIP containing one CORPCODE.xml (all listed +
                            unlisted corporations, ~118k entries)
   company.json             one corporation's profile
+  list.json                 filing discovery, paginated, date-range query
   fnlttSinglAcntAll.json    one report's full account-value list
-
-``list.json`` (filing discovery) is not implemented yet - it has never been
-fetched for real, so its shape is code-inferred only (see layer1a.sql).
 
 Every JSON endpoint shares an envelope: ``status``/``message`` always present,
 ``list`` present only on status 000. Status 013 means "no data" - a normal
@@ -20,6 +18,7 @@ stores exactly what the API sent.
 from __future__ import annotations
 
 import json
+import re
 import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -33,6 +32,52 @@ BASE_URL = "https://opendart.fss.or.kr/api"
 
 ReportCode = Literal["11013", "11012", "11014", "11011"]  # 1Q/half/3Q/annual
 FsDiv = Literal["CFS", "OFS"]  # consolidated / separate
+
+# report_nm carries these as a literal "[prefix]" when the filing is a
+# correction of an earlier one (source: .omo/drafts/research/opendart-api.md).
+AMENDMENT_PREFIXES = ("기재정정", "첨부정정", "첨부추가", "정정명령부과")
+_AMENDMENT_PREFIX_RE = re.compile(r"^\[(" + "|".join(AMENDMENT_PREFIXES) + r")\]\s*")
+# Periodic financial-statement filings carry a "(YYYY.MM)" suffix; anything
+# else (주요사항보고서, 지분공시, ...) is a different disclosure type.
+_PERIODIC_REPORT_RE = re.compile(r"^(사업보고서|반기보고서|분기보고서)\((\d{4})\.(\d{2})\)")
+_QUARTER_REPORT_CODES = {"03": "11013", "09": "11014"}  # 1Q / 3Q by fiscal month
+
+
+def normalize_report_name(report_nm: str) -> tuple[str, bool]:
+    """Strip amendment prefixes; return (canonical key, had_prefix).
+
+    Multiple stacked prefixes are stripped repeatedly (e.g. a correction of a
+    correction). Whitespace is removed so "사업보고서 (2024.12)" and
+    "[기재정정] 사업보고서(2024.12)" canonicalize identically.
+    """
+    name = report_nm.strip()
+    had_prefix = False
+    while True:
+        match = _AMENDMENT_PREFIX_RE.match(name)
+        if match is None:
+            break
+        had_prefix = True
+        name = name[match.end() :].strip()
+    return "".join(name.split()), had_prefix
+
+
+def classify_periodic_report(canonical_name: str) -> tuple[str, str] | None:
+    """Map a canonicalized report name to (reprt_code, bsns_year), or None.
+
+    None means this filing is not a periodic financial-statement report (a
+    different disclosure type, or an unexpected suffix) - not registrable
+    against fnlttSinglAcntAll.json.
+    """
+    match = _PERIODIC_REPORT_RE.match(canonical_name)
+    if match is None:
+        return None
+    kind, year, month = match.group(1), match.group(2), match.group(3)
+    if kind == "사업보고서":
+        return "11011", year
+    if kind == "반기보고서":
+        return "11012", year
+    reprt_code = _QUARTER_REPORT_CODES.get(month)
+    return (reprt_code, year) if reprt_code is not None else None
 
 CORP_FIELDS: tuple[str, ...] = (
     "corp_code",
@@ -60,6 +105,18 @@ COMPANY_FIELDS: tuple[str, ...] = (
     "induty_code",
     "est_dt",
     "acc_mt",
+)
+
+FILING_FIELDS: tuple[str, ...] = (
+    "rcept_no",
+    "corp_code",
+    "corp_name",
+    "stock_code",
+    "corp_cls",
+    "report_nm",
+    "flr_nm",
+    "rcept_dt",
+    "rm",
 )
 
 FINANCIAL_FIELDS: tuple[str, ...] = (
@@ -122,6 +179,23 @@ class DartEnvelope:
     api_status: str | None
     api_message: str | None
     rows: list[Row]
+    body: bytes
+
+
+@dataclass(frozen=True)
+class DartListEnvelope:
+    """One list.json page: envelope + pagination, since fnlttSinglAcntAll's
+    DartEnvelope has no room for total_count/total_page."""
+
+    params: dict[str, str]
+    fetched_at: str
+    http_status: int
+    api_status: str | None
+    api_message: str | None
+    rows: list[Row]
+    page_no: int
+    total_page: int | None
+    total_count: int | None
     body: bytes
 
 
@@ -194,6 +268,33 @@ def parse_flat_envelope(body: bytes, fields: tuple[str, ...]) -> tuple[str | Non
     return status, message, _text_fields(payload, fields)
 
 
+def parse_list_envelope(
+    body: bytes, fields: tuple[str, ...]
+) -> tuple[str | None, str | None, list[Row], int | None, int | None]:
+    """Parse list.json: like parse_envelope but also carries pagination.
+
+    Returns (status, message, rows, total_count, total_page).
+    """
+    payload = _load_envelope(body)
+    status = payload.get("status")
+    message = payload.get("message")
+    raw_rows = payload.get("list")
+    rows = (
+        [_text_fields(r, fields) for r in raw_rows if isinstance(r, dict)]
+        if isinstance(raw_rows, list)
+        else []
+    )
+    total_count = payload.get("total_count")
+    total_page = payload.get("total_page")
+    return (
+        status,
+        message,
+        rows,
+        int(total_count) if isinstance(total_count, int) else None,
+        int(total_page) if isinstance(total_page, int) else None,
+    )
+
+
 class DartClient:
     """Sequential DART OpenAPI client (no concurrency by design)."""
 
@@ -233,6 +334,52 @@ class DartClient:
             fetched_at=_utcnow(),
             http_status=status,
             entries=parse_corp_list_zip(body),
+            body=body,
+        )
+
+    def fetch_filing_list(
+        self,
+        *,
+        bgn_de: str,
+        end_de: str,
+        page_no: int = 1,
+        page_count: int = 100,
+        corp_code: str | None = None,
+        last_reprt_at: Literal["Y", "N"] | None = None,
+    ) -> DartListEnvelope:
+        """list.json: one page of filings in [bgn_de, end_de] (YYYYMMDD).
+
+        Without ``corp_code`` the vendor limits the window to 3 months.
+        Returns ALL disclosure types, not just financial-statement filings -
+        use classify_periodic_report on each row's report_nm to filter.
+        """
+        params: dict[str, str] = {
+            "bgn_de": bgn_de,
+            "end_de": end_de,
+            "page_no": str(page_no),
+            "page_count": str(page_count),
+        }
+        if corp_code is not None:
+            params["corp_code"] = corp_code
+        if last_reprt_at is not None:
+            params["last_reprt_at"] = last_reprt_at
+        body, http_status = self._get_with_retry("list.json", params)
+        fetched_at = _utcnow()
+        status, message, rows, total_count, total_page = parse_list_envelope(
+            body, FILING_FIELDS
+        )
+        if status == "020":
+            raise DartQuotaExhausted(f"list.json {params}: daily quota exhausted (020)")
+        return DartListEnvelope(
+            params=params,
+            fetched_at=fetched_at,
+            http_status=http_status,
+            api_status=status,
+            api_message=message,
+            rows=rows,
+            page_no=page_no,
+            total_page=total_page,
+            total_count=total_count,
             body=body,
         )
 

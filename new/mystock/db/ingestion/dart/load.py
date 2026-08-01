@@ -5,6 +5,8 @@ Three different resume/write patterns, one per endpoint's real semantics
 
   dart_corp     latest-per-corp_code, only rewritten when modify_date changes
   dart_company  a new row every fetch (history is the point)
+  dart_filing   rcept_no is a natural key; re-observing the same filing in an
+                overlapping date window is a harmless no-op
   dart_financial_row  a new fetch row for a new raw_file; reloading an
                        already-loaded raw_file resume-skips (never an
                        upsert-by-params - see load_financials)
@@ -16,10 +18,17 @@ import json
 import sqlite3
 from datetime import UTC, date, datetime
 
-from mystock.db.ingestion.dart.client import COMPANY_FIELDS, CORP_FIELDS, FINANCIAL_FIELDS, Row
+from mystock.db.ingestion.dart.client import (
+    COMPANY_FIELDS,
+    CORP_FIELDS,
+    FILING_FIELDS,
+    FINANCIAL_FIELDS,
+    Row,
+)
 
 CORP_COLUMNS = CORP_FIELDS
 COMPANY_COLUMNS = COMPANY_FIELDS
+FILING_COLUMNS = FILING_FIELDS
 FINANCIAL_COLUMNS = FINANCIAL_FIELDS
 
 
@@ -186,6 +195,73 @@ def load_company(
                 (fetch_id, *(row.get(c) for c in COMPANY_COLUMNS)),
             )
     return fetch_id
+
+
+# --- dart_filing (list.json): rcept_no-keyed, safe to re-observe -----------
+
+
+def load_filing_page(
+    conn: sqlite3.Connection,
+    rows: list[Row],
+    *,
+    bgn_de: str,
+    end_de: str,
+    page_no: int,
+    page_count: int,
+    corp_code: str | None,
+    last_reprt_at: str | None,
+    api_status: str | None,
+    api_message: str | None,
+    fetched_at: str | None = None,
+    http_status: int | None = None,
+    raw_file: str | None = None,
+) -> tuple[int, int]:
+    """Insert one list.json page. Filings are keyed by rcept_no (natural,
+    globally unique, immutable once issued), so an overlapping re-query is a
+    harmless no-op - unlike financials, this endpoint's fetch dedup by params
+    (page_no included) is safe as designed on `fetch`.
+
+    Returns (fetch_id, rows_inserted). ``rows_inserted`` can be less than
+    ``len(rows)`` when filings already seen recur in an overlapping window.
+    """
+    params: dict[str, str] = {
+        "bgn_de": bgn_de,
+        "end_de": end_de,
+        "page_no": str(page_no),
+        "page_count": str(page_count),
+    }
+    if corp_code is not None:
+        params["corp_code"] = corp_code
+    if last_reprt_at is not None:
+        params["last_reprt_at"] = last_reprt_at
+    with conn:
+        fetch_id = _record_fetch(
+            conn,
+            endpoint="list.json",
+            params=params,
+            row_count=len(rows),
+            fetched_at=fetched_at,
+            http_status=http_status,
+            api_status=api_status,
+            api_message=api_message,
+            raw_file=raw_file,
+            upsert=True,
+        )
+        inserted = 0
+        if rows:
+            columns = ", ".join(FILING_COLUMNS)
+            placeholders = ", ".join("?" * len(FILING_COLUMNS))
+            for row in rows:
+                cursor = conn.execute(
+                    f"""
+                    INSERT INTO dart_filing (fetch_id, {columns})
+                    VALUES (?, {placeholders})
+                    ON CONFLICT (rcept_no) DO NOTHING
+                    """,
+                    (fetch_id, *(row.get(c) for c in FILING_COLUMNS)),
+                )
+                inserted += cursor.rowcount
+    return fetch_id, inserted
 
 
 # --- dart_financial_row (fnlttSinglAcntAll.json): append on genuinely new data ---
