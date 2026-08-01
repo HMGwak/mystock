@@ -7,6 +7,7 @@
     mystock-l1 dart filings --from D --to D [--max-calls N] live filing-list collection
     mystock-l1 dart filings-update [--max-calls N]          watermark (MAX(rcept_dt)) -> today
     mystock-l1 dart reconcile --year Y [--strict]         diagnose filing/financial coverage
+    mystock-l1 l1b build [--only price,corp]                rebuild layer1b.db from layer1a.db
     mystock-l1 status                                       what is in layer1a.db
 
 ``krx update`` fetches straight into the DB - no raw file is written, and each
@@ -46,6 +47,8 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from mystock.config import Settings
+from mystock.db.derive.corporation import derive_corporation
+from mystock.db.derive.price import derive_price
 from mystock.db.ingestion.dart import raw as dart_raw
 from mystock.db.ingestion.dart.backfill import BackfillResult, backfill_year, refetch_stale
 from mystock.db.ingestion.dart.client import (
@@ -72,7 +75,7 @@ from mystock.db.ingestion.dart.reconcile import (
 )
 from mystock.db.ingestion.krx.client import MARKETS, KrxAuthError, KrxClient, KrxError
 from mystock.db.ingestion.krx.load import load_day, verify_day
-from mystock.db.storage.connection import open_layer1a
+from mystock.db.storage.connection import open_layer1a, open_layer1b
 
 KST = ZoneInfo("Asia/Seoul")
 
@@ -555,6 +558,30 @@ def _cmd_dart_refetch_stale(args: argparse.Namespace) -> int:
     return 0
 
 
+_L1B_STEPS = {
+    "price": derive_price,
+    "corp": derive_corporation,
+}
+
+
+def _cmd_l1b_build(args: argparse.Namespace) -> int:
+    settings = Settings()
+    steps = args.only.split(",") if args.only else list(_L1B_STEPS)
+    unknown = [step for step in steps if step not in _L1B_STEPS]
+    if unknown:
+        print(f"알 수 없는 --only 값: {unknown} (선택 가능: {list(_L1B_STEPS)})", file=sys.stderr)
+        return 2
+
+    conn = open_layer1b(settings.layer1b_db)
+    try:
+        for step in steps:
+            written = _L1B_STEPS[step](conn, settings.layer1a_db)
+            print(f"  {step}: {written:,} rows")
+    finally:
+        conn.close()
+    return 0
+
+
 def _cmd_status(_args: argparse.Namespace) -> int:
     settings = Settings()
     conn = open_layer1a(settings.layer1a_db)
@@ -666,6 +693,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-calls", type=int, default=None, help="이번 실행의 총 API 호출 상한 (모든 키 합산)"
     )
     dart_refetch_stale.set_defaults(func=_cmd_dart_refetch_stale)
+
+    l1b = sub.add_parser("l1b", help="Layer 1b (파생 DB)")
+    l1b_sub = l1b.add_subparsers(dest="l1b_command", required=True)
+
+    l1b_build = l1b_sub.add_parser(
+        "build", help="layer1a.db에서 layer1b.db 재적재 (API 호출 없음, 멱등)"
+    )
+    l1b_build.add_argument(
+        "--only", default=None, help=f"콤마로 구분된 단계만 실행 ({','.join(_L1B_STEPS)})"
+    )
+    l1b_build.set_defaults(func=_cmd_l1b_build)
 
     status = sub.add_parser("status", help="layer1a.db 현황")
     status.set_defaults(func=_cmd_status)

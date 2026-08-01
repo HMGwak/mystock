@@ -45,3 +45,10 @@ def open_layer1a(db_path: Path | str) -> sqlite3.Connection:
     conn = connect(db_path)
     apply_schema(conn, "layer1a.sql")
     return conn
+
+
+def open_layer1b(db_path: Path | str) -> sqlite3.Connection:
+    """Connect to layer1b.db with its schema applied."""
+    conn = connect(db_path)
+    apply_schema(conn, "layer1b.sql")
+    return conn

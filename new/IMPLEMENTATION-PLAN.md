@@ -239,15 +239,24 @@ PK: `(corp_code, bsns_year, reprt_code)`
 
 각 단계마다 검증까지 끝내고 다음으로 간다.
 
-### 1단계 — 기반 (진행 중)
-`layer1b.sql`(corp/price만) + `corporation.py` + `price.py` + CLI 배선
+### 1단계 — 기반 ✅ 완료 (2026-08-01 밤, Sonnet 구현)
 
-검증:
-- `l1b_dart_corp` 행수가 2,650 근처
-- `fiscal_month`가 전부 1~12, 비12월 결산이 130 근처
-- `induty_code` NULL/빈값 개수 보고
-- 최근일 종목수 2,763 → 2,650 근처 (우선주 제외 확인)
-- **타입 변환 무손실 — 종가·거래량 합계를 L1a와 전수 대조**(표본 금지)
+`layer1b.sql`(`l1b_krx_price_daily`, `l1b_dart_corp`) + `mystock/db/derive/`(`__init__.py`의 `attached_layer1a` 컨텍스트매니저 + `corporation.py` + `price.py`) + `config.py`/`connection.py`/`cli.py` 배선(`mystock-l1 l1b build [--only price,corp]`) + 테스트(`test_layer1b_derive.py`).
+
+구현은 계획과 한 가지 개선점만 다르다: L1a↔L1b 조인을 Python으로 안 하고 **`ATTACH DATABASE`로 SQL 한 방에 `INSERT ... SELECT ... ON CONFLICT DO UPDATE`** 처리 — 계획서보다 더 깔끔해서 그대로 채택.
+
+**검증 결과 (전부 통과, 83개 테스트 + ruff 포함)**
+
+| 항목 | 결과 |
+|---|---|
+| `l1b_dart_corp` 행수 | **2,650** (예상과 정확히 일치) |
+| `fiscal_month` 범위 | 전부 1~12, NULL 없음 |
+| 비12월 결산 개수 | 52개 (사업 12,598 / 06·03 16씩 / 09 5 / 11 4 / 08·02 3씩 / 04·01 2씩 / 05 1). 계획서의 "130개사 근처"는 **재무제표 보유 2,940개사 기준**(과거 상장 포함)이었고, `l1b_dart_corp`은 **현재 KRX 거래 중인 2,650개사**로 범위가 좁아 52개가 맞다 — 같은 필터로 L1a를 재조회해 정확히 일치함을 확인. 계획서 추정치가 부정확했던 것이지 구현 문제 아님 |
+| `induty_code` 빈 값 | 0 / 2,650 |
+| 최근일 종목수 (우선주 제외 확인) | `l1b_krx_price_daily` 2,650 = `l1b_dart_corp` 2,650 (정합) |
+| 타입 변환 무손실 | **전수 대조 완전 일치** — 종가 합계 139,154,653,210, 거래량 합계 4,184,978,524,258, 행수 5,961,432 모두 L1a(우선주 제외 기준)와 동일 |
+
+**커밋 대기 중** — Sonnet 작업 결과를 아직 커밋하지 않음(사용자 확인 후 커밋 예정).
 
 ### 2단계 — `period.py`
 순수함수 + 48조합(12결산월 × 4보고서) 테스트. **위 공식과 실측 표를 테스트에 그대로 넣을 것.**
