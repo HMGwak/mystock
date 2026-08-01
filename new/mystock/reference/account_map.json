@@ -1,0 +1,33 @@
+{
+  "version": "1",
+  "columns": {
+    "total_assets": {"statement": "BS", "name_ko": "자산총계", "account_ids": ["ifrs-full_Assets"]},
+    "total_liabilities": {"statement": "BS", "name_ko": "부채총계", "account_ids": ["ifrs-full_Liabilities"]},
+    "total_equity": {"statement": "BS", "name_ko": "자본총계", "account_ids": ["ifrs-full_Equity"]},
+    "current_assets": {"statement": "BS", "name_ko": "유동자산", "account_ids": ["ifrs-full_CurrentAssets"]},
+    "current_liabilities": {"statement": "BS", "name_ko": "유동부채", "account_ids": ["ifrs-full_CurrentLiabilities"]},
+    "non_current_assets": {"statement": "BS", "name_ko": "비유동자산", "account_ids": ["ifrs-full_NoncurrentAssets"]},
+    "non_current_liabilities": {"statement": "BS", "name_ko": "비유동부채", "account_ids": ["ifrs-full_NoncurrentLiabilities"]},
+    "inventories": {"statement": "BS", "name_ko": "재고자산", "account_ids": ["ifrs-full_Inventories"]},
+    "trade_receivables": {"statement": "BS", "name_ko": "매출채권", "account_ids": ["dart_ShortTermTradeReceivable", "ifrs-full_CurrentTradeReceivables", "ifrs-full_TradeAndOtherCurrentReceivables"]},
+    "profit_before_tax": {"statement": "IS", "name_ko": "법인세비용차감전순손익", "account_ids": ["ifrs-full_ProfitLossBeforeTax"]},
+    "net_income": {"statement": "IS", "name_ko": "당기순이익", "account_ids": ["ifrs-full_ProfitLoss"]},
+    "income_tax_expense": {"statement": "IS", "name_ko": "법인세비용", "account_ids": ["ifrs-full_IncomeTaxExpenseContinuingOperations"]},
+    "operating_profit": {"statement": "IS", "name_ko": "영업이익", "account_ids": ["dart_OperatingIncomeLoss"]},
+    "comprehensive_income": {"statement": "IS", "name_ko": "총포괄손익", "account_ids": ["ifrs-full_ComprehensiveIncome"]},
+    "revenue": {"statement": "IS", "name_ko": "매출액", "account_ids": ["ifrs-full_Revenue"]},
+    "finance_income": {"statement": "IS", "name_ko": "금융수익", "account_ids": ["ifrs-full_FinanceIncome"]},
+    "finance_costs": {"statement": "IS", "name_ko": "금융비용", "account_ids": ["ifrs-full_FinanceCosts"]},
+    "eps_basic": {"statement": "IS", "name_ko": "기본주당이익", "account_ids": ["ifrs-full_BasicEarningsLossPerShare"]},
+    "eps_diluted": {"statement": "IS", "name_ko": "희석주당이익", "account_ids": ["ifrs-full_DilutedEarningsLossPerShare"]},
+    "cost_of_sales": {"statement": "IS", "name_ko": "매출원가", "account_ids": ["ifrs-full_CostOfSales"]},
+    "gross_profit": {"statement": "IS", "name_ko": "매출총이익", "account_ids": ["ifrs-full_GrossProfit"]},
+    "sga": {"statement": "IS", "name_ko": "판매비와관리비", "account_ids": ["dart_TotalSellingGeneralAdministrativeExpenses", "ifrs-full_SellingGeneralAndAdministrativeExpense"]},
+    "cfo": {"statement": "CF", "name_ko": "영업활동현금흐름", "account_ids": ["ifrs-full_CashFlowsFromUsedInOperatingActivities"]},
+    "cfi": {"statement": "CF", "name_ko": "투자활동현금흐름", "account_ids": ["ifrs-full_CashFlowsFromUsedInInvestingActivities"]},
+    "cff": {"statement": "CF", "name_ko": "재무활동현금흐름", "account_ids": ["ifrs-full_CashFlowsFromUsedInFinancingActivities"]},
+    "cash_begin": {"statement": "CF", "name_ko": "기초현금", "account_ids": ["dart_CashAndCashEquivalentsAtBeginningOfPeriodCf"]},
+    "cash_end": {"statement": "CF", "name_ko": "기말현금", "account_ids": ["dart_CashAndCashEquivalentsAtEndOfPeriodCf"]},
+    "capex": {"statement": "CF", "name_ko": "유형자산의취득", "account_ids": ["ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"]}
+  }
+}

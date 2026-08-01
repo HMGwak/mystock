@@ -71,3 +71,109 @@ CREATE TABLE IF NOT EXISTS l1b_dart_corp (
     fiscal_month   INTEGER NOT NULL,  -- 1-12, from dart_company.acc_mt
     induty_code    TEXT    NOT NULL
 ) STRICT;
+
+-- Periodic DART filings only.  Correction rows remain separate so the
+-- financial derivation can expose whether a later correction exists without
+-- pretending that the API response is necessarily the corrected payload.
+CREATE TABLE IF NOT EXISTS l1b_dart_filing (
+    rcept_no       TEXT PRIMARY KEY,
+    corp_code      TEXT NOT NULL,
+    bsns_year      TEXT NOT NULL,
+    reprt_code     TEXT NOT NULL,
+    rcept_date     TEXT,
+    is_correction  INTEGER NOT NULL CHECK (is_correction IN (0, 1)),
+    correction_kind TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS ix_l1b_dart_filing_combo
+    ON l1b_dart_filing (corp_code, bsns_year, reprt_code, rcept_date);
+
+-- Mapping metadata is part of the reproducible L1b build.  The account map
+-- bytes are hashed so a changed vocabulary cannot silently feed old L2 runs.
+CREATE TABLE IF NOT EXISTS meta_l1b (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) STRICT;
+
+-- Wide, current-period balance-sheet facts.  NULL means the source did not
+-- report or map the account; for example inventories are genuinely absent for
+-- many financial companies and are not filled with zero.
+CREATE TABLE IF NOT EXISTS l1b_dart_fs_bs (
+    corp_code                 TEXT NOT NULL,
+    bsns_year                 TEXT NOT NULL,
+    reprt_code                TEXT NOT NULL,
+    fs_div                    TEXT NOT NULL CHECK (fs_div IN ('CFS', 'OFS')),
+    period_end                TEXT NOT NULL,
+    period_start              TEXT,
+    period_months             INTEGER,
+    currency                  TEXT,
+    total_assets              INTEGER,
+    total_liabilities         INTEGER,
+    total_equity              INTEGER,
+    current_assets             INTEGER,
+    current_liabilities       INTEGER,
+    non_current_assets        INTEGER,
+    non_current_liabilities   INTEGER,
+    inventories               INTEGER,
+    trade_receivables         INTEGER,
+    source_rcept_no           TEXT,
+    available_at              TEXT,
+    has_later_correction      INTEGER NOT NULL CHECK (has_later_correction IN (0, 1)),
+    mapping_conflicts_json    TEXT,
+    PRIMARY KEY (corp_code, bsns_year, reprt_code)
+) STRICT;
+
+-- IS and CIS are intentionally unified: DART companies place revenue and
+-- profit lines in either statement division.  sj_div records which one won.
+CREATE TABLE IF NOT EXISTS l1b_dart_fs_is (
+    corp_code                 TEXT NOT NULL,
+    bsns_year                 TEXT NOT NULL,
+    reprt_code                TEXT NOT NULL,
+    fs_div                    TEXT NOT NULL CHECK (fs_div IN ('CFS', 'OFS')),
+    sj_div                    TEXT NOT NULL CHECK (sj_div IN ('IS', 'CIS')),
+    period_end                TEXT NOT NULL,
+    period_start              TEXT NOT NULL,
+    period_months             INTEGER NOT NULL,
+    currency                  TEXT,
+    profit_before_tax         INTEGER,
+    net_income                INTEGER,
+    income_tax_expense        INTEGER,
+    operating_profit          INTEGER,
+    comprehensive_income     INTEGER,
+    revenue                   INTEGER,
+    finance_income            INTEGER,
+    finance_costs             INTEGER,
+    eps_basic                 REAL,
+    eps_diluted               REAL,
+    cost_of_sales             INTEGER,
+    gross_profit               INTEGER,
+    sga                       INTEGER,
+    source_rcept_no           TEXT,
+    available_at              TEXT,
+    has_later_correction      INTEGER NOT NULL CHECK (has_later_correction IN (0, 1)),
+    mapping_conflicts_json    TEXT,
+    PRIMARY KEY (corp_code, bsns_year, reprt_code)
+) STRICT;
+
+-- Cash-flow values are year-to-date for interim reports (3/6/9 months).
+CREATE TABLE IF NOT EXISTS l1b_dart_fs_cf (
+    corp_code                 TEXT NOT NULL,
+    bsns_year                 TEXT NOT NULL,
+    reprt_code                TEXT NOT NULL,
+    fs_div                    TEXT NOT NULL CHECK (fs_div IN ('CFS', 'OFS')),
+    period_end                TEXT NOT NULL,
+    period_start              TEXT NOT NULL,
+    period_months             INTEGER NOT NULL,
+    currency                  TEXT,
+    cfo                       INTEGER,
+    cfi                       INTEGER,
+    cff                       INTEGER,
+    cash_begin                INTEGER,
+    cash_end                  INTEGER,
+    capex                     INTEGER,
+    source_rcept_no           TEXT,
+    available_at              TEXT,
+    has_later_correction      INTEGER NOT NULL CHECK (has_later_correction IN (0, 1)),
+    mapping_conflicts_json    TEXT,
+    PRIMARY KEY (corp_code, bsns_year, reprt_code)
+) STRICT;

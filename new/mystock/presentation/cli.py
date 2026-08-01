@@ -7,7 +7,7 @@
     mystock-l1 dart filings --from D --to D [--max-calls N] live filing-list collection
     mystock-l1 dart filings-update [--max-calls N]          watermark (MAX(rcept_dt)) -> today
     mystock-l1 dart reconcile --year Y [--strict]         diagnose filing/financial coverage
-    mystock-l1 l1b build [--only price,corp]                rebuild layer1b.db from layer1a.db
+    mystock-l1 l1b build [--only price,corp,filing,accounts] rebuild layer1b.db from layer1a.db
     mystock-l1 status                                       what is in layer1a.db
 
 ``krx update`` fetches straight into the DB - no raw file is written, and each
@@ -47,7 +47,9 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from mystock.config import Settings
+from mystock.db.derive.accounts import derive_accounts
 from mystock.db.derive.corporation import derive_corporation
+from mystock.db.derive.filing import derive_filing
 from mystock.db.derive.price import derive_price
 from mystock.db.ingestion.dart import raw as dart_raw
 from mystock.db.ingestion.dart.backfill import BackfillResult, backfill_year, refetch_stale
@@ -561,6 +563,8 @@ def _cmd_dart_refetch_stale(args: argparse.Namespace) -> int:
 _L1B_STEPS = {
     "price": derive_price,
     "corp": derive_corporation,
+    "filing": derive_filing,
+    "accounts": derive_accounts,
 }
 
 
