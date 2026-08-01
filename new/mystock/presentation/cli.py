@@ -1,14 +1,28 @@
 """Layer 1 CLI.
 
-    mystock-l1 krx fetch [--date D] [--from D] [--to D]   collect KRX days
-    mystock-l1 krx reload                                 rebuild L1a from raw files
-    mystock-l1 dart reload                                rebuild L1a from raw files
-    mystock-l1 status                                     what is in layer1a.db
+    mystock-l1 krx update                                  live fetch, last loaded day -> today
+    mystock-l1 krx replace --from D --to D                 live re-fetch a window (disabled)
+    mystock-l1 dart reload                                  rebuild L1a from raw files
+    mystock-l1 dart backfill --year Y [--max-calls N]       live financials backfill
+    mystock-l1 status                                       what is in layer1a.db
 
-``krx fetch`` skips any (endpoint, params) already in ``fetch`` - a rerun over
-a covered range costs zero API calls. ``reload`` never touches the network.
+``krx update`` fetches straight into the DB - no raw file is written, and each
+market-day is verified against the DB right after it is written (see
+``mystock.db.ingestion.krx.load.verify_day``). It starts from the last date
+already in ``krx_daily_quote`` (inclusive - a prior run dying mid-day still
+gets closed for free since load_day upserts).
 
-DART has no ``fetch`` subcommand yet: deciding when to call the API again
+``krx replace`` re-fetches an explicit date window live and is intentionally
+disabled by default (see ``_KRX_REPLACE_ENABLED`` below) - too destructive to
+trigger by accident.
+
+``dart backfill`` falls back from DART_API_KEY to DART_API_KEY_2 (if set) the
+moment the first key reports its daily quota exhausted (020); already-settled
+combinations are skipped for free on rerun (see
+``mystock.db.ingestion.dart.backfill``'s docstring), which is what makes a
+multi-day backfill just "run the same command again tomorrow".
+
+DART has no live "update" subcommand yet: deciding when to call the API again
 (watermark-driven via list.json, see docs/plan) is not implemented - only the
 data structures it will read are in place (dart_filing.rcept_dt,
 dart_financial_row's rcept_no lookup).
@@ -23,76 +37,92 @@ from zoneinfo import ZoneInfo
 
 from mystock.config import Settings
 from mystock.db.ingestion.dart import raw as dart_raw
+from mystock.db.ingestion.dart.backfill import BackfillResult, backfill_year
 from mystock.db.ingestion.dart.client import (
     COMPANY_FIELDS,
     FINANCIAL_FIELDS,
+    DartClient,
     parse_corp_list_zip,
     parse_envelope,
     parse_flat_envelope,
 )
 from mystock.db.ingestion.dart.load import load_company, load_corp_list, load_financials
-from mystock.db.ingestion.krx import raw as krx_raw
-from mystock.db.ingestion.krx.client import (
-    ENDPOINTS,
-    MARKETS,
-    KrxAuthError,
-    KrxClient,
-    KrxError,
-    params_for,
-)
-from mystock.db.ingestion.krx.load import already_loaded, load_day, params_json
+from mystock.db.ingestion.krx.client import MARKETS, KrxAuthError, KrxClient, KrxError
+from mystock.db.ingestion.krx.load import load_day, verify_day
 from mystock.db.storage.connection import open_layer1a
 
 KST = ZoneInfo("Asia/Seoul")
+
+# Flip to True to let "krx replace" actually run - see module docstring.
+_KRX_REPLACE_ENABLED = False
 
 
 def _iso_date(text: str) -> date:
     return datetime.strptime(text, "%Y-%m-%d").date()
 
 
-def _cmd_krx_fetch(args: argparse.Namespace) -> int:
+def _last_loaded_krx_date(conn) -> date | None:
+    """MAX(bas_dd) already in krx_daily_quote, or None for an empty database."""
+    row = conn.execute("SELECT MAX(bas_dd) AS bas_dd FROM krx_daily_quote").fetchone()
+    text = row["bas_dd"] if row else None
+    if text is None:
+        return None
+    return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+
+
+def _fetch_and_load_krx_day(conn, client: KrxClient, day: date) -> int:
+    """One trading day, both markets, memory to DB - no file written. Returns
+    rows written (0 on a holiday). Raises if the DB doesn't match what was
+    just fetched (verified in place, not as a separate offline pass)."""
+    written = 0
+    for market in MARKETS:
+        response = client.fetch_day(market, day)
+        _, rows_written = load_day(
+            conn,
+            market=market,
+            bas_dd=day,
+            endpoint=response.endpoint,
+            params=response.params,
+            rows=response.rows,
+            fetched_at=response.fetched_at,
+            http_status=response.http_status,
+        )
+        problems = verify_day(conn, market, day, response.rows)
+        if problems:
+            raise RuntimeError(
+                f"{market} {day}: DB does not match the fetch that just wrote it"
+                f" ({len(problems)} problems): {problems[:5]}"
+            )
+        written += rows_written
+    return written
+
+
+def _cmd_krx_update(_args: argparse.Namespace) -> int:
     settings = Settings()
     if settings.krx_api_key is None:
         print("KRX_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
         return 2
 
-    today = datetime.now(KST).date()
-    end = min(args.to or args.date or today, today)
-    start = args.since or args.date or end
-    if start > end:
-        print(f"날짜 범위 오류: {start} > {end}", file=sys.stderr)
-        return 2
-
     conn = open_layer1a(settings.layer1a_db)
-    done = already_loaded(conn)
-    fetched = skipped = rows_written = 0
+    days = fetches = total_rows = 0
     try:
+        start = _last_loaded_krx_date(conn)
+        if start is None:
+            print("krx_daily_quote가 비어 있습니다 - 갱신할 기준일이 없습니다.", file=sys.stderr)
+            print("(처음부터 채우려면 krx replace를 활성화해서 넓은 구간으로 실행하세요.)")
+            return 2
+
+        today = datetime.now(KST).date()
         with KrxClient(settings.krx_api_key.get_secret_value()) as client:
-            day = end
-            while day >= start:
-                for market in MARKETS:
-                    key = (ENDPOINTS[market], params_json(params_for(day)))
-                    if key in done:
-                        skipped += 1
-                        continue
-                    response = client.fetch_day(market, day)
-                    path = krx_raw.raw_path(settings.krx_raw_dir, market, day)
-                    krx_raw.write(path, response.body)
-                    _, written = load_day(
-                        conn,
-                        market=market,
-                        bas_dd=day,
-                        endpoint=response.endpoint,
-                        params=response.params,
-                        rows=response.rows,
-                        fetched_at=response.fetched_at,
-                        http_status=response.http_status,
-                        raw_file=path.relative_to(settings.data_root),
-                    )
-                    done.add(key)
-                    fetched += 1
-                    rows_written += written
-                day -= timedelta(days=1)
+            cursor = start
+            while cursor <= today:
+                written = _fetch_and_load_krx_day(conn, client, cursor)
+                days += 1
+                fetches += len(MARKETS)
+                total_rows += written
+                trading = "" if written else " (no trading)"
+                print(f"  {cursor}: {written} rows{trading}")
+                cursor += timedelta(days=1)
     except KrxAuthError as exc:
         print(f"KRX 인증 실패: {exc}", file=sys.stderr)
         return 2
@@ -102,31 +132,42 @@ def _cmd_krx_fetch(args: argparse.Namespace) -> int:
     finally:
         conn.close()
 
-    print(f"krx: {fetched} fetched, {skipped} skipped, {rows_written:,} rows")
+    print(f"\n{days} days, {fetches} fetches, {total_rows:,} rows written")
     return 0
 
 
-def _cmd_krx_reload(_args: argparse.Namespace) -> int:
+def _cmd_krx_replace(args: argparse.Namespace) -> int:
+    if not _KRX_REPLACE_ENABLED:
+        print("krx replace는 현재 비활성화되어 있습니다 - 코드만 준비된 상태입니다.")
+        return 0
+
     settings = Settings()
-    files = sorted(settings.krx_raw_dir.glob("*.json.gz"))
+    if settings.krx_api_key is None:
+        print("KRX_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
+        return 2
+
     conn = open_layer1a(settings.layer1a_db)
-    total = 0
+    days = fetches = total_rows = 0
     try:
-        for path in files:
-            market, bas_dd = krx_raw.market_and_date(path)
-            _, written = load_day(
-                conn,
-                market=market,  # type: ignore[arg-type]
-                bas_dd=bas_dd,
-                endpoint=ENDPOINTS[market],  # type: ignore[index]
-                params=params_for(bas_dd),
-                rows=krx_raw.read_rows(path),
-                raw_file=path.relative_to(settings.data_root),
-            )
-            total += written
+        with KrxClient(settings.krx_api_key.get_secret_value()) as client:
+            cursor = args.since
+            while cursor <= args.to:
+                written = _fetch_and_load_krx_day(conn, client, cursor)
+                days += 1
+                fetches += len(MARKETS)
+                total_rows += written
+                print(f"  {cursor}: {written} rows")
+                cursor += timedelta(days=1)
+    except KrxAuthError as exc:
+        print(f"KRX 인증 실패: {exc}", file=sys.stderr)
+        return 2
+    except KrxError as exc:
+        print(f"KRX 수집 실패: {exc}", file=sys.stderr)
+        return 2
     finally:
         conn.close()
-    print(f"reloaded {len(files)} files, {total:,} rows (no API calls)")
+
+    print(f"\n{days} days, {fetches} fetches, {total_rows:,} rows written")
     return 0
 
 
@@ -154,7 +195,7 @@ def _cmd_dart_reload(_args: argparse.Namespace) -> int:
                 conn,
                 corp_code,
                 row,
-                as_of=date(2026, 7, 31),
+                as_of=date(2026, 7, 31),  # existing files predate the as_of convention
                 api_status=status,
                 api_message=message,
                 raw_file=str(path.relative_to(settings.data_root)),
@@ -183,6 +224,54 @@ def _cmd_dart_reload(_args: argparse.Namespace) -> int:
         print(f"dart financials: {len(fin_files)} file(s), {fin_rows:,} rows (no API calls)")
     finally:
         conn.close()
+    return 0
+
+
+def _cmd_dart_backfill(args: argparse.Namespace) -> int:
+    settings = Settings()
+    keys = [k for k in (settings.dart_api_key, settings.dart_api_key_2) if k is not None]
+    if not keys:
+        print("DART_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
+        return 2
+
+    report_codes = tuple(args.report_codes.split(","))
+    conn = open_layer1a(settings.layer1a_db)
+    combined = BackfillResult()
+    try:
+        for key_index, key in enumerate(keys, start=1):
+            remaining = None if args.max_calls is None else args.max_calls - combined.calls_made
+            if remaining is not None and remaining <= 0:
+                break
+            with DartClient(key.get_secret_value()) as client:
+                result = backfill_year(
+                    conn,
+                    client,
+                    settings.dart_raw_dir,  # financials_path() appends "financials/" itself
+                    settings.data_root,
+                    bsns_year=args.year,
+                    report_codes=report_codes,
+                    max_calls=remaining,
+                )
+            combined.combos_checked = max(combined.combos_checked, result.combos_checked)
+            combined.combos_skipped_have_data = result.combos_skipped_have_data
+            combined.calls_made += result.calls_made
+            combined.reports_filled += result.reports_filled
+            if not result.quota_exhausted:
+                combined.quota_exhausted = False
+                break
+            combined.quota_exhausted = True
+            if key_index < len(keys):
+                print(f"  key {key_index} quota exhausted, switching to key {key_index + 1}")
+    finally:
+        conn.close()
+
+    print(
+        f"\n{args.year}: {combined.combos_checked} combos checked,"
+        f" {combined.combos_skipped_have_data} already had data,"
+        f" {combined.calls_made} API calls made,"
+        f" {combined.reports_filled} reports newly filled"
+        f"{' (all configured keys exhausted)' if combined.quota_exhausted else ''}"
+    )
     return 0
 
 
@@ -224,21 +313,33 @@ def build_parser() -> argparse.ArgumentParser:
     krx = sub.add_parser("krx", help="KRX OpenAPI 일별 시세")
     krx_sub = krx.add_subparsers(dest="krx_command", required=True)
 
-    fetch = krx_sub.add_parser("fetch", help="API 수집 (이미 받은 날짜는 건너뜀)")
-    fetch.add_argument("--date", type=_iso_date, help="하루만 (YYYY-MM-DD)")
-    fetch.add_argument("--from", dest="since", type=_iso_date, help="시작일")
-    fetch.add_argument("--to", type=_iso_date, help="종료일")
-    fetch.set_defaults(func=_cmd_krx_fetch)
+    update = krx_sub.add_parser("update", help="마지막 적재일(포함)부터 오늘까지 라이브 갱신")
+    update.set_defaults(func=_cmd_krx_update)
 
-    reload_cmd = krx_sub.add_parser("reload", help="원본 파일에서 L1a 재적재 (API 호출 없음)")
-    reload_cmd.set_defaults(func=_cmd_krx_reload)
+    replace = krx_sub.add_parser("replace", help="지정 구간 라이브 재적재 (현재 비활성화)")
+    replace.add_argument("--from", dest="since", required=True, type=_iso_date, help="시작일")
+    replace.add_argument("--to", required=True, type=_iso_date, help="종료일")
+    replace.set_defaults(func=_cmd_krx_replace)
 
     dart = sub.add_parser("dart", help="DART OpenAPI 기업목록·프로필·재무제표")
     dart_sub = dart.add_subparsers(dest="dart_command", required=True)
+
     dart_reload = dart_sub.add_parser(
         "reload", help="원본 파일에서 L1a 재적재 (corp/company/financials, API 호출 없음)"
     )
     dart_reload.set_defaults(func=_cmd_dart_reload)
+
+    dart_backfill = dart_sub.add_parser(
+        "backfill", help="상장사 재무제표 라이브 백필 (쿼터 소진 시 2차 키로 자동 전환)"
+    )
+    dart_backfill.add_argument("--year", default="2025", help="bsns_year (default 2025)")
+    dart_backfill.add_argument(
+        "--max-calls", type=int, default=None, help="cap TOTAL API calls this run (all keys)"
+    )
+    dart_backfill.add_argument(
+        "--report-codes", default="11011,11012,11013,11014", help="comma-separated"
+    )
+    dart_backfill.set_defaults(func=_cmd_dart_backfill)
 
     status = sub.add_parser("status", help="layer1a.db 현황")
     status.set_defaults(func=_cmd_status)
