@@ -5,6 +5,7 @@
     mystock-l1 dart reload                                  rebuild L1a from raw files
     mystock-l1 dart backfill --year Y [--max-calls N]       live financials backfill
     mystock-l1 dart filings --from D --to D [--max-calls N] live filing-list collection
+    mystock-l1 dart filings-update [--max-calls N]          watermark (MAX(rcept_dt)) -> today
     mystock-l1 dart reconcile --year Y [--strict]         diagnose filing/financial coverage
     mystock-l1 status                                       what is in layer1a.db
 
@@ -24,10 +25,17 @@ combinations are skipped for free on rerun (see
 ``mystock.db.ingestion.dart.backfill``'s docstring), which is what makes a
 multi-day backfill just "run the same command again tomorrow".
 
-DART has no live "update" subcommand yet: deciding when to call the API again
-(watermark-driven via list.json, see docs/plan) is not implemented - only the
-data structures it will read are in place (dart_filing.rcept_dt,
-dart_financial_row's rcept_no lookup).
+``dart filings-update`` is the watermark-driven "update" for the filing list
+only: MAX(rcept_dt) (inclusive) to today, safe to run unattended because
+dart_filing rows are keyed by the immutable, globally-unique rcept_no (an
+overlapping re-fetch is a harmless no-op insert - see load_filing_page).
+It intentionally does NOT decide whether a newly discovered correction
+filing should trigger a financial-statement re-fetch: dart backfill's
+has_report check only asks "do we have *any* row for this (corp, year,
+report)", so a correction on a combo we already backfilled is silently
+skipped forever unless someone re-runs backfill for it by hand. Detecting
+those cases and deciding whether/when to spend API quota re-fetching them
+stays a manual, `dart reconcile`-driven decision - not automated here.
 """
 
 from __future__ import annotations
@@ -39,7 +47,7 @@ from zoneinfo import ZoneInfo
 
 from mystock.config import Settings
 from mystock.db.ingestion.dart import raw as dart_raw
-from mystock.db.ingestion.dart.backfill import BackfillResult, backfill_year
+from mystock.db.ingestion.dart.backfill import BackfillResult, backfill_year, refetch_stale
 from mystock.db.ingestion.dart.client import (
     COMPANY_FIELDS,
     FILING_FIELDS,
@@ -57,7 +65,11 @@ from mystock.db.ingestion.dart.load import (
     load_filing_page,
     load_financials,
 )
-from mystock.db.ingestion.dart.reconcile import ReconciliationResult, reconcile_year
+from mystock.db.ingestion.dart.reconcile import (
+    ReconciliationResult,
+    reconcile_year,
+    stale_financials,
+)
 from mystock.db.ingestion.krx.client import MARKETS, KrxAuthError, KrxClient, KrxError
 from mystock.db.ingestion.krx.load import load_day, verify_day
 from mystock.db.storage.connection import open_layer1a
@@ -317,49 +329,72 @@ def _cmd_dart_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+def _collect_filings_with_keys(
+    conn,
+    settings: Settings,
+    *,
+    start: date,
+    end: date,
+    max_calls: int | None,
+    regular_only: bool,
+) -> FilingCollectionResult:
+    """Drive ``collect_filings`` across configured keys, falling over to the
+    next key the moment one reports its daily quota exhausted - same
+    fallback shape as ``dart backfill``."""
+    keys = [k for k in (settings.dart_api_key, settings.dart_api_key_2) if k is not None]
+    combined = FilingCollectionResult()
+    resume_from: tuple[int, int] | None = None
+    for key_index, key in enumerate(keys, start=1):
+        remaining = None if max_calls is None else max_calls - combined.calls_made
+        if remaining is not None and remaining <= 0:
+            break
+        with DartClient(key.get_secret_value()) as client:
+            result = collect_filings(
+                conn,
+                client,
+                settings.dart_raw_dir,
+                settings.data_root,
+                start=start,
+                end=end,
+                max_calls=remaining,
+                resume_from=resume_from,
+                pblntf_ty="A" if regular_only else None,
+            )
+        combined.windows = max(combined.windows, result.windows)
+        combined.calls_made += result.calls_made
+        combined.pages_loaded += result.pages_loaded
+        combined.filings_inserted += result.filings_inserted
+        combined.quota_exhausted = result.quota_exhausted
+        if result.complete:
+            break
+        if (
+            result.quota_exhausted
+            and result.next_window_index is not None
+            and key_index < len(keys)
+        ):
+            resume_from = (result.next_window_index, result.next_page_no or 1)
+            print(f"  key {key_index} quota exhausted, switching to key {key_index + 1}")
+        else:
+            break
+    return combined
+
+
 def _cmd_dart_filings(args: argparse.Namespace) -> int:
     settings = Settings()
-    keys = [k for k in (settings.dart_api_key, settings.dart_api_key_2) if k is not None]
-    if not keys:
+    if not (settings.dart_api_key or settings.dart_api_key_2):
         print("DART_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
         return 2
 
     conn = open_layer1a(settings.layer1a_db)
-    combined = FilingCollectionResult()
-    resume_from: tuple[int, int] | None = None
     try:
-        for key_index, key in enumerate(keys, start=1):
-            remaining = None if args.max_calls is None else args.max_calls - combined.calls_made
-            if remaining is not None and remaining <= 0:
-                break
-            with DartClient(key.get_secret_value()) as client:
-                result = collect_filings(
-                    conn,
-                    client,
-                    settings.dart_raw_dir,
-                    settings.data_root,
-                    start=args.start,
-                    end=args.end,
-                    max_calls=remaining,
-                    resume_from=resume_from,
-                    pblntf_ty="A" if args.regular_only else None,
-                )
-            combined.windows = max(combined.windows, result.windows)
-            combined.calls_made += result.calls_made
-            combined.pages_loaded += result.pages_loaded
-            combined.filings_inserted += result.filings_inserted
-            combined.quota_exhausted = result.quota_exhausted
-            if result.complete:
-                break
-            if (
-                result.quota_exhausted
-                and result.next_window_index is not None
-                and key_index < len(keys)
-            ):
-                resume_from = (result.next_window_index, result.next_page_no or 1)
-                print(f"  key {key_index} quota exhausted, switching to key {key_index + 1}")
-            else:
-                break
+        combined = _collect_filings_with_keys(
+            conn,
+            settings,
+            start=args.start,
+            end=args.end,
+            max_calls=args.max_calls,
+            regular_only=args.regular_only,
+        )
     finally:
         conn.close()
 
@@ -367,6 +402,59 @@ def _cmd_dart_filings(args: argparse.Namespace) -> int:
         f"\nfilings: {combined.windows} windows, {combined.calls_made} API calls,"
         f" {combined.pages_loaded} pages, {combined.filings_inserted:,} new filings"
         f"{' (regular disclosures only)' if args.regular_only else ''}"
+        f"{' (all configured keys exhausted)' if combined.quota_exhausted else ''}"
+    )
+    return 0
+
+
+def _last_filing_watermark(conn) -> date | None:
+    """MAX(rcept_dt) already in dart_filing, or None for an empty table."""
+    row = conn.execute("SELECT MAX(rcept_dt) AS rcept_dt FROM dart_filing").fetchone()
+    text = row["rcept_dt"] if row else None
+    if text is None:
+        return None
+    return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+
+
+def _cmd_dart_filings_update(args: argparse.Namespace) -> int:
+    """Watermark-driven incremental collection: MAX(rcept_dt) (inclusive) to
+    today. Safe to run unattended - ``dart_filing`` rows are keyed by the
+    immutable, globally-unique ``rcept_no`` (INSERT ... ON CONFLICT DO
+    NOTHING, see load_filing_page), so re-touching the watermark day can only
+    add rows already-seen filings are never rewritten. This command does NOT
+    look at whether newly discovered correction filings should trigger a
+    financial-statement re-fetch; that decision stays manual (see
+    ``dart reconcile``) by design.
+    """
+    settings = Settings()
+    if not (settings.dart_api_key or settings.dart_api_key_2):
+        print("DART_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
+        return 2
+
+    conn = open_layer1a(settings.layer1a_db)
+    try:
+        start = _last_filing_watermark(conn)
+        if start is None:
+            print("dart_filing이 비어 있습니다 - 갱신할 워터마크가 없습니다.", file=sys.stderr)
+            print("(처음부터 채우려면 dart filings --from --to 를 넓은 구간으로 실행하세요.)")
+            return 2
+
+        today = datetime.now(KST).date()
+        if start > today:
+            print(f"워터마크({start})가 오늘({today})보다 미래입니다 - 갱신할 것이 없습니다.")
+            return 0
+
+        print(f"watermark: {start} (MAX(rcept_dt) in dart_filing, inclusive)")
+        combined = _collect_filings_with_keys(
+            conn, settings, start=start, end=today, max_calls=args.max_calls, regular_only=False
+        )
+    finally:
+        conn.close()
+
+    print(
+        f"\nfilings update: {start} ~ {today}, {combined.windows} windows,"
+        f" {combined.calls_made} API calls, {combined.pages_loaded} pages,"
+        f" {combined.filings_inserted:,} new filings"
         f"{' (all configured keys exhausted)' if combined.quota_exhausted else ''}"
     )
     return 0
@@ -395,14 +483,72 @@ def _cmd_dart_reconcile(args: argparse.Namespace) -> int:
     conn = open_layer1a(settings.layer1a_db)
     try:
         result = reconcile_year(conn, args.year)
+        stale = stale_financials(conn, args.year)
     finally:
         conn.close()
 
     print(f"DART reconcile {args.year}: {result.financial_count:,} distinct financial receipts")
     _print_reconcile_sample(result)
+    print(f"  stale (correction filed, latest receipt not fetched): {len(stale):,}")
+    for item in stale[:10]:
+        print(
+            f"    corp={item.corp_code} report={item.reprt_code}"
+            f" latest={item.latest_rcept_no}({item.latest_rcept_dt})"
+            f" captured={','.join(item.captured_rcept_nos)}"
+        )
     if args.strict and result.missing_count:
         print("strict: finance -> filing mismatches found", file=sys.stderr)
         return 1
+    return 0
+
+
+def _cmd_dart_refetch_stale(args: argparse.Namespace) -> int:
+    settings = Settings()
+    keys = [k for k in (settings.dart_api_key, settings.dart_api_key_2) if k is not None]
+    if not keys:
+        print("DART_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
+        return 2
+
+    conn = open_layer1a(settings.layer1a_db)
+    try:
+        initial_stale = stale_financials(conn, args.year)
+        print(f"{args.year}: {len(initial_stale)} stale combo(s) to refetch")
+        combined = BackfillResult()
+        for key_index, key in enumerate(keys, start=1):
+            # Recompute from the DB (not from the previous key's leftover
+            # list) so a combo a quota-exhausted key never got to isn't
+            # dropped for the rest of this run.
+            remaining_stale = stale_financials(conn, args.year)
+            if not remaining_stale:
+                break
+            remaining_calls = None if args.max_calls is None else args.max_calls - combined.calls_made
+            if remaining_calls is not None and remaining_calls <= 0:
+                break
+            with DartClient(key.get_secret_value()) as client:
+                result = refetch_stale(
+                    conn,
+                    client,
+                    settings.dart_raw_dir,
+                    settings.data_root,
+                    stale=remaining_stale,
+                    max_calls=remaining_calls,
+                )
+            combined.combos_checked += result.combos_checked
+            combined.calls_made += result.calls_made
+            combined.reports_filled += result.reports_filled
+            combined.quota_exhausted = result.quota_exhausted
+            if result.quota_exhausted and key_index < len(keys):
+                print(f"  key {key_index} quota exhausted, switching to key {key_index + 1}")
+            elif not result.quota_exhausted:
+                break
+    finally:
+        conn.close()
+
+    print(
+        f"\nrefetch-stale {args.year}: {combined.combos_checked} combo(s) checked,"
+        f" {combined.calls_made} API calls, {combined.reports_filled} reports (re)filled"
+        f"{' (all configured keys exhausted)' if combined.quota_exhausted else ''}"
+    )
     return 0
 
 
@@ -490,6 +636,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dart_filings.set_defaults(func=_cmd_dart_filings)
 
+    dart_filings_update = dart_sub.add_parser(
+        "filings-update",
+        help="dart_filing의 MAX(rcept_dt)(포함)부터 오늘까지 워터마크 기반 자동 수집",
+    )
+    dart_filings_update.add_argument(
+        "--max-calls", type=int, default=None, help="이번 실행의 총 API 호출 상한 (모든 키 합산)"
+    )
+    dart_filings_update.set_defaults(func=_cmd_dart_filings_update)
+
     dart_reconcile = dart_sub.add_parser(
         "reconcile", help="재무제표 receipt와 list.json 공시 수집 범위 진단"
     )
@@ -498,6 +653,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--strict", action="store_true", help="재무제표 receipt 누락 시 실패(exit 1)"
     )
     dart_reconcile.set_defaults(func=_cmd_dart_reconcile)
+
+    dart_refetch_stale = dart_sub.add_parser(
+        "refetch-stale",
+        help="정정공시로 최신 접수번호가 아직 반영 안 된 조합만 콕 집어 재수집",
+    )
+    dart_refetch_stale.add_argument("--year", required=True, help="bsns_year (예: 2025)")
+    dart_refetch_stale.add_argument(
+        "--max-calls", type=int, default=None, help="이번 실행의 총 API 호출 상한 (모든 키 합산)"
+    )
+    dart_refetch_stale.set_defaults(func=_cmd_dart_refetch_stale)
 
     status = sub.add_parser("status", help="layer1a.db 현황")
     status.set_defaults(func=_cmd_status)

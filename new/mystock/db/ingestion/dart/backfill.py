@@ -155,3 +155,63 @@ def backfill_year(
 
 def _first_rcept_no(rows: list[dict]) -> str | None:
     return rows[0].get("rcept_no") if rows else None
+
+
+def refetch_stale(
+    conn: sqlite3.Connection,
+    client: DartClient,
+    raw_dir: Path,
+    data_root: Path,
+    *,
+    stale: "tuple[object, ...]",  # tuple[StaleFinancial, ...] - typed at call site to dodge an import cycle
+    max_calls: int | None = None,
+    progress: Callable[[str], None] = print,
+) -> BackfillResult:
+    """Re-fetch financials for combos ``reconcile.stale_financials`` flagged
+    as outrun by a later correction filing.
+
+    Deliberately bypasses ``has_report``/``attempted_fs_divs`` - those are
+    what let the combo go stale in the first place (they only ask "have we
+    ever gotten data / ever tried", not "since the latest correction"). The
+    caller is expected to pass an explicit, already-diagnosed combo list
+    rather than re-scanning everything, so this stays pinpoint.
+    """
+    result = BackfillResult()
+    for item in stale:
+        corp_code, bsns_year, reprt_code = item.corp_code, item.bsns_year, item.reprt_code
+        result.combos_checked += 1
+        for fs_div in ("CFS", "OFS"):
+            if max_calls is not None and result.calls_made >= max_calls:
+                progress(f"stopping: reached max_calls={max_calls}")
+                return result
+            try:
+                envelope = client.fetch_financials(corp_code, bsns_year, reprt_code, fs_div)
+            except DartQuotaExhausted:
+                result.quota_exhausted = True
+                progress("daily API quota exhausted - stopping (resumable tomorrow)")
+                return result
+            result.calls_made += 1
+
+            path = dart_raw.financials_path(
+                raw_dir, corp_code, bsns_year, reprt_code, fs_div,
+                _first_rcept_no(envelope.rows),
+            )
+            dart_raw.write_gzip(path, envelope.body)
+            _, written = load_financials(
+                conn,
+                corp_code=corp_code,
+                bsns_year=bsns_year,
+                reprt_code=reprt_code,
+                fs_div=fs_div,
+                rows=envelope.rows,
+                api_status=envelope.api_status,
+                api_message=envelope.api_message,
+                fetched_at=envelope.fetched_at,
+                http_status=envelope.http_status,
+                raw_file=str(path.relative_to(data_root)),
+            )
+            if written:
+                result.reports_filled += 1
+                break  # CFS worked; don't also try OFS
+
+    return result

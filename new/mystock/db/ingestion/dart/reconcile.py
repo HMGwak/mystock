@@ -93,6 +93,76 @@ class ReconciliationResult:
         return self.regular_missing_sample
 
 
+@dataclass(frozen=True, order=True)
+class StaleFinancial:
+    """A (corp, year, report) combo whose captured data predates a later
+    correction filing - the correction's rcept_no was never fetched."""
+
+    corp_code: str
+    bsns_year: str
+    reprt_code: str
+    latest_rcept_no: str
+    latest_rcept_dt: str
+    captured_rcept_nos: tuple[str, ...]
+
+
+def stale_financials(conn: sqlite3.Connection, year: str) -> tuple[StaleFinancial, ...]:
+    """Combos where a correction filing outran the captured financial data.
+
+    For each periodic filing group, the latest receipt by rcept_dt is what
+    ``fnlttSinglAcntAll.json`` should now return. If that receipt's rcept_no
+    was never captured in ``dart_financial_row`` for the combo - but some
+    other (older) receipt was - the captured data is stale.
+    """
+    latest: dict[tuple[str, str, str], tuple[str, str]] = {}  # combo -> (rcept_dt, rcept_no)
+    filing_rows = conn.execute(
+        "SELECT rcept_no, corp_code, report_nm, rcept_dt FROM dart_filing"
+        " WHERE rcept_no IS NOT NULL AND corp_code IS NOT NULL"
+    ).fetchall()
+    for rcept_no, corp_code, report_nm, rcept_dt in filing_rows:
+        canonical, _ = normalize_report_name(str(report_nm or ""))
+        classified = classify_periodic_report(canonical)
+        if classified is None:
+            continue
+        reprt_code, bsns_year = classified
+        if bsns_year != year:
+            continue
+        key = (corp_code, bsns_year, reprt_code)
+        rcept_dt = str(rcept_dt or "")
+        current = latest.get(key)
+        # Tie-break on rcept_no: DART receipt numbers are chronological within
+        # a day, so this is deterministic even for same-day corrections.
+        if current is None or (rcept_dt, rcept_no) > current:
+            latest[key] = (rcept_dt, str(rcept_no))
+
+    captured: dict[tuple[str, str, str], set[str]] = {}
+    for rcept_no, corp_code, bsns_year, reprt_code in conn.execute(
+        "SELECT DISTINCT rcept_no, corp_code, bsns_year, reprt_code FROM dart_financial_row"
+        " WHERE bsns_year = ? AND rcept_no IS NOT NULL AND trim(rcept_no) != ''",
+        (year,),
+    ):
+        captured.setdefault((corp_code, bsns_year, reprt_code), set()).add(str(rcept_no))
+
+    stale = []
+    for (corp_code, bsns_year, reprt_code), (rcept_dt, rcept_no) in latest.items():
+        captured_set = captured.get((corp_code, bsns_year, reprt_code))
+        if not captured_set:
+            continue  # nothing captured yet at all - ordinary backfill gap, not staleness
+        if rcept_no in captured_set:
+            continue  # already have the latest receipt
+        stale.append(
+            StaleFinancial(
+                corp_code=corp_code,
+                bsns_year=bsns_year,
+                reprt_code=reprt_code,
+                latest_rcept_no=rcept_no,
+                latest_rcept_dt=rcept_dt,
+                captured_rcept_nos=tuple(sorted(captured_set)),
+            )
+        )
+    return tuple(sorted(stale))
+
+
 def dedupe_financial_rows(
     conn: sqlite3.Connection, *, year: str | None = None
 ) -> tuple[FinancialIdentity, ...]:
