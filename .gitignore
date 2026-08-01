@@ -6,3 +6,4 @@ data/
 .omo/
 dist/
 .pytest_cache/
+new/.venv/
