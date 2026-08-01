@@ -83,7 +83,7 @@ class BackfillResult:
 def backfill_year(
     conn: sqlite3.Connection,
     client: DartClient,
-    raw_dir: Path,
+    raw_dir: Path,  # settings.dart_raw_dir - NOT .../"financials" (raw.financials_path adds that)
     data_root: Path,
     *,
     bsns_year: str,

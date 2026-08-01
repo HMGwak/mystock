@@ -41,7 +41,7 @@ def main() -> int:
             result = backfill_year(
                 conn,
                 client,
-                settings.dart_raw_dir / "financials",
+                settings.dart_raw_dir,  # financials_path() appends "financials/" itself
                 settings.data_root,
                 bsns_year=args.year,
                 report_codes=report_codes,
