@@ -12,8 +12,10 @@ from mystock.db.ingestion.dart.backfill import (
     backfill_year,
     has_report,
     listed_corp_codes,
+    refetch_stale,
 )
 from mystock.db.ingestion.dart.client import DartClient
+from mystock.db.ingestion.dart.reconcile import StaleFinancial
 from mystock.db.storage.connection import open_layer1a
 
 CORP_A = "00100258"  # never has data, both CFS/OFS always 013
@@ -165,6 +167,45 @@ def test_resume_across_runs_only_tries_what_is_left(conn, tmp_path: Path) -> Non
             bsns_year="2025", report_codes=("11012",),
         )
     assert calls == ["OFS"]  # CFS not re-tried
+
+
+def test_refetch_stale_bypasses_has_report_and_attempted_fs_divs(
+    conn, tmp_path: Path
+) -> None:
+    """A combo backfill_year would skip forever must still get refetched."""
+    conn.execute(
+        "INSERT INTO dart_financial_row (fetch_id, response_pos, fs_div, corp_code,"
+        " bsns_year, reprt_code, rcept_no) VALUES (0, 0, 'CFS', ?, '2025', '11012', 'old')",
+        (CORP_A,),
+    )
+    conn.execute(
+        "INSERT INTO fetch (source, endpoint, params_json, fetched_at, api_status, row_count)"
+        " VALUES ('dart', 'fnlttSinglAcntAll.json',"
+        " '{\"corp_code\":\"" + CORP_A + "\",\"bsns_year\":\"2025\",\"reprt_code\":\"11012\","
+        '"fs_div":"CFS"}\', "2026-01-01T00:00:00Z", "000", 1)'
+    )
+    conn.commit()
+    assert has_report(conn, CORP_A, "2025", "11012")
+    assert attempted_fs_divs(conn, CORP_A, "2025", "11012") == {"CFS"}
+
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.params["fs_div"])
+        return httpx.Response(200, content=_envelope("000", [_account_row(CORP_A)]))
+
+    stale = (
+        StaleFinancial(
+            corp_code=CORP_A, bsns_year="2025", reprt_code="11012",
+            latest_rcept_no="new", latest_rcept_dt="20260601",
+            captured_rcept_nos=("old",),
+        ),
+    )
+    with DartClient("key", transport=httpx.MockTransport(handler)) as client:
+        result = refetch_stale(conn, client, tmp_path / "raw", tmp_path, stale=stale)
+    assert calls == ["CFS"]  # made the call despite has_report/attempted_fs_divs saying no
+    assert result.calls_made == 1
+    assert result.reports_filled == 1
 
 
 def test_max_calls_stops_mid_backfill(conn, tmp_path: Path) -> None:

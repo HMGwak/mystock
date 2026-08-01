@@ -521,7 +521,10 @@ def _cmd_dart_refetch_stale(args: argparse.Namespace) -> int:
             remaining_stale = stale_financials(conn, args.year)
             if not remaining_stale:
                 break
-            remaining_calls = None if args.max_calls is None else args.max_calls - combined.calls_made
+            if args.max_calls is None:
+                remaining_calls = None
+            else:
+                remaining_calls = args.max_calls - combined.calls_made
             if remaining_calls is not None and remaining_calls <= 0:
                 break
             with DartClient(key.get_secret_value()) as client:

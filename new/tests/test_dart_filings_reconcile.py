@@ -12,7 +12,7 @@ from mystock.db.ingestion.dart import raw as dart_raw
 from mystock.db.ingestion.dart.client import DartClient
 from mystock.db.ingestion.dart.filings import collect_filings, three_month_windows
 from mystock.db.ingestion.dart.load import load_corp_list, load_filing_page, load_financials
-from mystock.db.ingestion.dart.reconcile import reconcile_year
+from mystock.db.ingestion.dart.reconcile import reconcile_year, stale_financials
 from mystock.db.storage.connection import open_layer1a
 from mystock.presentation import cli
 
@@ -24,7 +24,12 @@ def _list_body(rows: list[dict], *, total_page: int | str | None = None) -> byte
     return json.dumps(payload, ensure_ascii=False).encode()
 
 
-def _filing(receipt: str, corp: str = "00000001", name: str = "사업보고서(2025.12)") -> dict:
+def _filing(
+    receipt: str,
+    corp: str = "00000001",
+    name: str = "사업보고서(2025.12)",
+    rcept_dt: str = "20260301",
+) -> dict:
     return {
         "rcept_no": receipt,
         "corp_code": corp,
@@ -33,7 +38,7 @@ def _filing(receipt: str, corp: str = "00000001", name: str = "사업보고서(2
         "corp_cls": "Y",
         "report_nm": name,
         "flr_nm": "테스트",
-        "rcept_dt": "20260301",
+        "rcept_dt": rcept_dt,
         "rm": "",
     }
 
@@ -229,6 +234,47 @@ def test_filings_cli_switches_key_with_resume_cursor(tmp_path: Path, monkeypatch
         conn.close()
 
 
+def test_filings_update_starts_from_max_rcept_dt_watermark(tmp_path: Path, monkeypatch) -> None:
+    settings = SimpleNamespace(
+        layer1a_db=tmp_path / "db.sqlite", dart_raw_dir=tmp_path / "raw", data_root=tmp_path,
+        dart_api_key=SimpleNamespace(get_secret_value=lambda: "only"),
+        dart_api_key_2=None,
+    )
+    conn = open_layer1a(settings.layer1a_db)
+    load_filing_page(
+        conn, [_filing("existing", name="사업보고서(2025.12)")],
+        bgn_de="20260301", end_de="20260301", page_no=1, page_count=100,
+        corp_code=None, last_reprt_at=None, api_status="000", api_message="정상",
+    )
+    conn.close()
+    monkeypatch.setattr(cli, "Settings", lambda: settings)
+
+    requested_bgn_de: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested_bgn_de.append(request.url.params["bgn_de"])
+        return httpx.Response(200, content=_list_body([]))
+
+    monkeypatch.setattr(
+        cli, "DartClient", lambda key: DartClient(key, transport=httpx.MockTransport(handler))
+    )
+    exit_code = cli.main(["dart", "filings-update"])
+    assert exit_code == 0
+    # existing row's rcept_dt (20260301) is the watermark, re-touched inclusive
+    assert requested_bgn_de and requested_bgn_de[0] == "20260301"
+
+
+def test_filings_update_errors_on_empty_dart_filing(tmp_path: Path, monkeypatch) -> None:
+    settings = SimpleNamespace(
+        layer1a_db=tmp_path / "db.sqlite", dart_raw_dir=tmp_path / "raw", data_root=tmp_path,
+        dart_api_key=SimpleNamespace(get_secret_value=lambda: "only"),
+        dart_api_key_2=None,
+    )
+    open_layer1a(settings.layer1a_db).close()
+    monkeypatch.setattr(cli, "Settings", lambda: settings)
+    assert cli.main(["dart", "filings-update"]) == 2
+
+
 def test_reload_reconstructs_filing_rows_from_preserved_raw(tmp_path: Path, monkeypatch) -> None:
     raw_dir = tmp_path / "raw"
     data_root = tmp_path
@@ -269,6 +315,77 @@ def test_reconcile_cli_strict_only_fails_on_finance_to_filing_gap(
     strict = cli.build_parser().parse_args(["dart", "reconcile", "--year", "2025", "--strict"])
     assert normal.func(normal) == 0
     assert strict.func(strict) == 1
+
+
+def test_stale_financials_flags_correction_the_captured_receipt_predates(
+    tmp_path: Path,
+) -> None:
+    conn = open_layer1a(tmp_path / "db.sqlite")
+    try:
+        load_filing_page(
+            conn,
+            [
+                _filing("orig", name="사업보고서(2025.12)", rcept_dt="20260301"),
+                _filing("corr", name="[기재정정] 사업보고서(2025.12)", rcept_dt="20260315"),
+            ],
+            bgn_de="20250101", end_de="20250331", page_no=1, page_count=100,
+            corp_code=None, last_reprt_at=None, api_status="000", api_message="정상",
+        )
+        # Only the pre-correction receipt was ever captured.
+        load_financials(
+            conn, corp_code="00000001", bsns_year="2025", reprt_code="11011", fs_div="OFS",
+            rows=[{
+                "rcept_no": "orig", "corp_code": "00000001", "bsns_year": "2025",
+                "reprt_code": "11011",
+            }], api_status="000", api_message="정상",
+        )
+        stale = stale_financials(conn, "2025")
+        assert len(stale) == 1
+        assert stale[0].corp_code == "00000001"
+        assert stale[0].latest_rcept_no == "corr"
+        assert stale[0].captured_rcept_nos == ("orig",)
+    finally:
+        conn.close()
+
+
+def test_stale_financials_ignores_combo_with_no_capture_yet(tmp_path: Path) -> None:
+    """An ordinary backfill gap (nothing captured at all) is not staleness."""
+    conn = open_layer1a(tmp_path / "db.sqlite")
+    try:
+        load_filing_page(
+            conn, [_filing("orig", name="사업보고서(2025.12)")],
+            bgn_de="20250101", end_de="20250331", page_no=1, page_count=100,
+            corp_code=None, last_reprt_at=None, api_status="000", api_message="정상",
+        )
+        assert stale_financials(conn, "2025") == ()
+    finally:
+        conn.close()
+
+
+def test_stale_financials_ignores_combo_already_holding_latest_receipt(
+    tmp_path: Path,
+) -> None:
+    conn = open_layer1a(tmp_path / "db.sqlite")
+    try:
+        load_filing_page(
+            conn,
+            [
+                _filing("orig", name="사업보고서(2025.12)", rcept_dt="20260301"),
+                _filing("corr", name="[기재정정] 사업보고서(2025.12)", rcept_dt="20260315"),
+            ],
+            bgn_de="20250101", end_de="20250331", page_no=1, page_count=100,
+            corp_code=None, last_reprt_at=None, api_status="000", api_message="정상",
+        )
+        load_financials(
+            conn, corp_code="00000001", bsns_year="2025", reprt_code="11011", fs_div="OFS",
+            rows=[{
+                "rcept_no": "corr", "corp_code": "00000001", "bsns_year": "2025",
+                "reprt_code": "11011",
+            }], api_status="000", api_message="정상",
+        )
+        assert stale_financials(conn, "2025") == ()
+    finally:
+        conn.close()
 
 
 def test_reconcile_reports_both_directions_and_diagnostics(tmp_path: Path) -> None:

@@ -33,8 +33,10 @@ CREATE TABLE IF NOT EXISTS fetch (
 -- DIFFERENT content over time (a correction/정정 issues a new rcept_no), so
 -- every attempt is preserved as its own row instead of being collapsed into
 -- one. See dart_financial_row: resume/skip for that endpoint is an
--- application-level decision (does dart_financial_row already have this
--- rcept_no?), not a database constraint.
+-- application-level decision, not a database constraint - today that's
+-- "does this combo have any row at all" (backfill_year's has_report), which
+-- is known to miss corrections filed after a combo was first backfilled
+-- (see HANDOFF.md; deferred to L2b, not fixed at this layer).
 CREATE UNIQUE INDEX IF NOT EXISTS ux_fetch_key ON fetch (source, endpoint, params_json)
     WHERE NOT (source = 'dart' AND endpoint = 'fnlttSinglAcntAll.json');
 
@@ -111,11 +113,8 @@ CREATE TABLE IF NOT EXISTS dart_company (
 CREATE INDEX IF NOT EXISTS ix_dart_company_corp_code ON dart_company (corp_code);
 
 
--- DART filing list (list.json). Schema inferred from the existing parser
--- (parse_filing_list) plus the fields it parses but discards - NOT yet
--- verified against a real payload, because no list.json has ever been
--- fetched (data/l1_raw/dart/filings/ is empty). Verify and correct this
--- table once a real response is captured.
+-- DART filing list (list.json), all 9 response fields verified against real
+-- payloads (50,098 rows collected, 2023-01-02 ~ present - see HANDOFF.md).
 --
 -- rcept_no is DART's own globally-unique receipt number, so it is a safe
 -- natural key independent of fetch identity: re-querying an overlapping date
@@ -124,13 +123,13 @@ CREATE TABLE IF NOT EXISTS dart_filing (
     fetch_id   INTEGER NOT NULL REFERENCES fetch (id),
     rcept_no   TEXT PRIMARY KEY,   -- rcept_no
     corp_code  TEXT,               -- corp_code
-    corp_name  TEXT,               -- corp_name   (parsed today, never persisted)
-    stock_code TEXT,               -- stock_code  (parsed today, never persisted)
-    corp_cls   TEXT,               -- corp_cls    (parsed today, never persisted)
+    corp_name  TEXT,               -- corp_name
+    stock_code TEXT,               -- stock_code
+    corp_cls   TEXT,               -- corp_cls
     report_nm  TEXT,               -- report_nm
-    flr_nm     TEXT,               -- flr_nm      제출인명 (currently dropped entirely)
+    flr_nm     TEXT,               -- flr_nm      제출인명
     rcept_dt   TEXT,               -- rcept_dt    YYYYMMDD - the watermark column
-    rm         TEXT                -- rm          비고 (currently dropped entirely)
+    rm         TEXT                -- rm          비고
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS ix_dart_filing_corp_code ON dart_filing (corp_code);
@@ -167,19 +166,19 @@ CREATE TABLE IF NOT EXISTS dart_financial_row (
     bsns_year           TEXT,           -- bsns_year
     corp_code           TEXT,           -- corp_code
     sj_div               TEXT,          -- sj_div          BS|IS|CIS|CF|SCE
-    sj_nm                TEXT,          -- sj_nm           (dropped today)
+    sj_nm                TEXT,          -- sj_nm           (dropped by the old normalizer, kept here)
     account_id           TEXT,          -- account_id      incl. sentinel, stored verbatim
     account_nm           TEXT,          -- account_nm
     account_detail       TEXT,          -- account_detail  incl. '-' sentinel, stored verbatim
-    thstrm_nm            TEXT,          -- thstrm_nm       (dropped today)
+    thstrm_nm            TEXT,          -- thstrm_nm       (dropped by the old normalizer, kept here)
     thstrm_amount        TEXT,          -- thstrm_amount
     thstrm_add_amount    TEXT,          -- thstrm_add_amount
-    frmtrm_nm            TEXT,          -- frmtrm_nm       (dropped today)
+    frmtrm_nm            TEXT,          -- frmtrm_nm       (dropped by the old normalizer, kept here)
     frmtrm_amount        TEXT,          -- frmtrm_amount
     frmtrm_add_amount    TEXT,          -- frmtrm_add_amount
-    frmtrm_q_nm          TEXT,          -- frmtrm_q_nm     (dropped today, present on 63% of rows)
-    frmtrm_q_amount      TEXT,          -- frmtrm_q_amount (dropped today, present on 61% of rows)
-    bfefrmtrm_nm         TEXT,          -- bfefrmtrm_nm    (dropped today)
+    frmtrm_q_nm          TEXT,          -- frmtrm_q_nm     (missing from the old normalizer, present on 63% of rows)
+    frmtrm_q_amount      TEXT,          -- frmtrm_q_amount (missing from the old normalizer, present on 61% of rows)
+    bfefrmtrm_nm         TEXT,          -- bfefrmtrm_nm    (dropped by the old normalizer, kept here)
     bfefrmtrm_amount     TEXT,          -- bfefrmtrm_amount
     ord                  TEXT,          -- ord             verbatim text, not int-cast
     currency             TEXT,          -- currency        KRW | USD - not a scale unit

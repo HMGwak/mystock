@@ -25,6 +25,7 @@ from pathlib import Path
 from mystock.db.ingestion.dart import raw as dart_raw
 from mystock.db.ingestion.dart.client import DartClient, DartQuotaExhausted, FsDiv, ReportCode
 from mystock.db.ingestion.dart.load import load_financials
+from mystock.db.ingestion.dart.reconcile import StaleFinancial
 
 REPORT_CODES: tuple[ReportCode, ...] = ("11011", "11012", "11013", "11014")
 
@@ -163,7 +164,7 @@ def refetch_stale(
     raw_dir: Path,
     data_root: Path,
     *,
-    stale: "tuple[object, ...]",  # tuple[StaleFinancial, ...] - typed at call site to dodge an import cycle
+    stale: tuple[StaleFinancial, ...],
     max_calls: int | None = None,
     progress: Callable[[str], None] = print,
 ) -> BackfillResult:

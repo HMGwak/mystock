@@ -1,7 +1,8 @@
 """Prove dart_corp / dart_company / dart_financial_row lost nothing.
 
-All files, all records, all fields for each of the three endpoints that have
-real raw samples on disk (list.json is excluded - no samples exist yet).
+All files, all records, all fields for these three endpoints. dart_filing
+(list.json) is not covered here - reconcile_year/stale_financials in
+mystock.db.ingestion.dart.reconcile are its consistency checks instead.
 
     uv run python scripts/verify_dart_l1a.py [--skip corp,company,financials]
 """
