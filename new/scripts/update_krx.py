@@ -78,7 +78,10 @@ def update(conn, client: KrxClient, raw_dir: Path, data_root: Path, *, progress=
     start = last_loaded_date(conn)
     if start is None:
         progress("krx_daily_quote is empty - nothing to resume from, doing nothing.")
-        progress("(use load_krx_from_raw.py for the initial bulk load from raw files.)")
+        progress(
+            "(for a from-scratch load, flip _REPLACE_ENABLED and call"
+            " replace_range with a wide date range.)"
+        )
         return
 
     cursor = start
