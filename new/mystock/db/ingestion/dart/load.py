@@ -5,8 +5,9 @@ Three different resume/write patterns, one per endpoint's real semantics
 
   dart_corp     latest-per-corp_code, only rewritten when modify_date changes
   dart_company  a new row every fetch (history is the point)
-  dart_financial_row  a new fetch row whenever the caller decides to append
-                       (never an upsert - see load_financials)
+  dart_financial_row  a new fetch row for a new raw_file; reloading an
+                       already-loaded raw_file resume-skips (never an
+                       upsert-by-params - see load_financials)
 """
 
 from __future__ import annotations
@@ -187,7 +188,7 @@ def load_company(
     return fetch_id
 
 
-# --- dart_financial_row (fnlttSinglAcntAll.json): always append -------------
+# --- dart_financial_row (fnlttSinglAcntAll.json): append on genuinely new data ---
 
 
 def load_financials(
@@ -204,12 +205,33 @@ def load_financials(
     http_status: int | None = None,
     raw_file: str | None = None,
 ) -> tuple[int, int]:
-    """Always insert a new fetch row - see the module docstring and layer1a.sql.
+    """Insert a new fetch row, UNLESS ``raw_file`` is already loaded.
 
-    The caller (not this function) decides whether calling the API was worth
-    it at all; this just records the outcome. Returns (fetch_id, rows_written).
+    Two different questions get two different answers here:
+    - "Can calling the API again for the same params return different
+      content?" Yes (a correction) - so params alone never block a live call
+      (see the partial index on `fetch` and this function's lack of a
+      params-based dedup).
+    - "Does reloading the exact same already-saved raw file need to insert
+      again?" No - a saved raw file's bytes never change, so re-loading it
+      (e.g. replaying the bulk `--fresh` reload) must be a no-op. That is
+      what the ``raw_file`` lookup below guards.
+
+    A live call that gets a genuinely new response writes a new raw file
+    (its name embeds rcept_no once known - see raw.py), so it naturally
+    clears this check and appends, exactly as intended.
+
+    Returns (fetch_id, rows_written). ``rows_written`` is 0 on a resume-skip.
     """
     with conn:
+        if raw_file is not None:
+            existing = conn.execute(
+                "SELECT id FROM fetch WHERE source='dart'"
+                " AND endpoint='fnlttSinglAcntAll.json' AND raw_file = ?",
+                (raw_file,),
+            ).fetchone()
+            if existing is not None:
+                return int(existing[0]), 0
         fetch_id = _record_fetch(
             conn,
             endpoint="fnlttSinglAcntAll.json",

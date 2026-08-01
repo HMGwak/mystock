@@ -358,6 +358,76 @@ def test_same_params_refetch_always_appends_a_new_fetch_row(conn) -> None:
     assert rcept_nos == {FINANCIAL_ROW["rcept_no"], corrected["rcept_no"]}  # original preserved
 
 
+def test_reloading_the_same_raw_file_is_a_no_op(conn) -> None:
+    """Reloading an already-loaded raw file must not duplicate rows.
+
+    Distinct from the correction case above: same params AND same raw_file
+    means "I already have exactly this", not "the API might disagree now".
+    """
+    first_id, first_written = load_financials(
+        conn,
+        corp_code=FINANCIAL_ROW["corp_code"],
+        bsns_year=FINANCIAL_ROW["bsns_year"],
+        reprt_code=FINANCIAL_ROW["reprt_code"],
+        fs_div="CFS",
+        rows=[FINANCIAL_ROW],
+        api_status="000",
+        api_message="정상",
+        raw_file="dart/financials/00126380/2025/11011_CFS_20260310002820.json.gz",
+    )
+    second_id, second_written = load_financials(
+        conn,
+        corp_code=FINANCIAL_ROW["corp_code"],
+        bsns_year=FINANCIAL_ROW["bsns_year"],
+        reprt_code=FINANCIAL_ROW["reprt_code"],
+        fs_div="CFS",
+        rows=[FINANCIAL_ROW],
+        api_status="000",
+        api_message="정상",
+        raw_file="dart/financials/00126380/2025/11011_CFS_20260310002820.json.gz",
+    )
+    assert second_id == first_id
+    assert second_written == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fetch WHERE endpoint='fnlttSinglAcntAll.json'"
+    ).fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM dart_financial_row").fetchone()[0] == len(
+        [FINANCIAL_ROW]
+    )
+    assert first_written == 1
+
+
+def test_correction_with_a_different_raw_file_still_appends(conn) -> None:
+    """A real correction writes a NEW raw file (rcept_no differs in the name),
+    so it clears the raw_file check and appends - unlike the no-op above."""
+    load_financials(
+        conn,
+        corp_code=FINANCIAL_ROW["corp_code"],
+        bsns_year=FINANCIAL_ROW["bsns_year"],
+        reprt_code=FINANCIAL_ROW["reprt_code"],
+        fs_div="CFS",
+        rows=[FINANCIAL_ROW],
+        api_status="000",
+        api_message="정상",
+        raw_file="dart/financials/00126380/2025/11011_CFS_20260310002820.json.gz",
+    )
+    corrected = {**FINANCIAL_ROW, "rcept_no": "20260401000001"}
+    load_financials(
+        conn,
+        corp_code=corrected["corp_code"],
+        bsns_year=corrected["bsns_year"],
+        reprt_code=corrected["reprt_code"],
+        fs_div="CFS",
+        rows=[corrected],
+        api_status="000",
+        api_message="정상",
+        raw_file="dart/financials/00126380/2025/11011_CFS_20260401000001.json.gz",
+    )
+    assert conn.execute(
+        "SELECT COUNT(*) FROM fetch WHERE endpoint='fnlttSinglAcntAll.json'"
+    ).fetchone()[0] == 2
+
+
 def test_known_rcept_no_is_the_resume_check(conn) -> None:
     assert known_rcept_no(conn, FINANCIAL_ROW["corp_code"], "2025", "11011") == set()
     load_financials(
