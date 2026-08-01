@@ -1,5 +1,8 @@
 """KRX daily-quote update logic - imported by cli_update_krx.py.
 
+Fetches go straight to the DB; nothing is written to disk. The API is called
+live, the response is held in memory just long enough to load and verify it.
+
 Two operations:
 
 - ``update``: the routine path. Starts from the last date already loaded in
@@ -22,9 +25,7 @@ of the next one closes the gap for free instead of silently skipping it.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from pathlib import Path
 
-from mystock.db.ingestion.krx import raw
 from mystock.db.ingestion.krx.client import MARKETS, KrxClient
 from mystock.db.ingestion.krx.load import load_day, verify_day
 
@@ -42,13 +43,12 @@ def last_loaded_date(conn) -> date | None:
     return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
 
 
-def _fetch_and_load_day(conn, client: KrxClient, raw_dir: Path, data_root: Path, day: date) -> int:
-    """One trading day, both markets. Returns rows written (0 on a holiday)."""
+def _fetch_and_load_day(conn, client: KrxClient, day: date) -> int:
+    """One trading day, both markets, memory to DB - no file written. Returns
+    rows written (0 on a holiday)."""
     written = 0
     for market in MARKETS:
         response = client.fetch_day(market, day)
-        path = raw.raw_path(raw_dir, market, day)
-        raw.write(path, response.body)
         _, rows_written = load_day(
             conn,
             market=market,
@@ -58,10 +58,9 @@ def _fetch_and_load_day(conn, client: KrxClient, raw_dir: Path, data_root: Path,
             rows=response.rows,
             fetched_at=response.fetched_at,
             http_status=response.http_status,
-            raw_file=path.relative_to(data_root),
         )
         # Verify right here, against the response we just wrote - no separate
-        # offline diff pass needed.
+        # offline diff pass, no raw file needed for it either.
         problems = verify_day(conn, market, day, response.rows)
         if problems:
             raise RuntimeError(
@@ -72,7 +71,7 @@ def _fetch_and_load_day(conn, client: KrxClient, raw_dir: Path, data_root: Path,
     return written
 
 
-def update(conn, client: KrxClient, raw_dir: Path, data_root: Path, *, progress=print) -> None:
+def update(conn, client: KrxClient, *, progress=print) -> None:
     """Fetch/load every day from the last loaded date (inclusive) through today."""
     today = date.today()
     start = last_loaded_date(conn)
@@ -87,7 +86,7 @@ def update(conn, client: KrxClient, raw_dir: Path, data_root: Path, *, progress=
     cursor = start
     days = fetches = total_rows = 0
     while cursor <= today:
-        written = _fetch_and_load_day(conn, client, raw_dir, data_root, cursor)
+        written = _fetch_and_load_day(conn, client, cursor)
         days += 1
         fetches += len(MARKETS)
         total_rows += written
@@ -97,16 +96,7 @@ def update(conn, client: KrxClient, raw_dir: Path, data_root: Path, *, progress=
     progress(f"\n{days} days, {fetches} fetches, {total_rows:,} rows written")
 
 
-def replace_range(
-    conn,
-    client: KrxClient,
-    raw_dir: Path,
-    data_root: Path,
-    start: date,
-    end: date,
-    *,
-    progress=print,
-) -> None:
+def replace_range(conn, client: KrxClient, start: date, end: date, *, progress=print) -> None:
     """Re-fetch and overwrite every day in [start, end] (inclusive), live.
 
     Currently disabled (_REPLACE_ENABLED = False) - prints a message and
@@ -120,7 +110,7 @@ def replace_range(
     cursor = start
     days = fetches = total_rows = 0
     while cursor <= end:
-        written = _fetch_and_load_day(conn, client, raw_dir, data_root, cursor)
+        written = _fetch_and_load_day(conn, client, cursor)
         days += 1
         fetches += len(MARKETS)
         total_rows += written

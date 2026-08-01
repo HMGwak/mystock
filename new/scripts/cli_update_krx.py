@@ -42,15 +42,13 @@ def main() -> int:
     try:
         with KrxClient(settings.krx_api_key.get_secret_value()) as client:
             if choice == "1":
-                update(conn, client, settings.krx_raw_dir, settings.data_root)
+                update(conn, client)
             elif choice == "2":
                 start_text = input("시작일(YYYYMMDD): ")
                 end_text = input("종료일(YYYYMMDD): ")
                 replace_range(
                     conn,
                     client,
-                    settings.krx_raw_dir,
-                    settings.data_root,
                     _parse_yyyymmdd(start_text),
                     _parse_yyyymmdd(end_text),
                 )
