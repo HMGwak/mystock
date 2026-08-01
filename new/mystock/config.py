@@ -24,6 +24,7 @@ class Settings(BaseSettings):
 
     krx_api_key: SecretStr | None = None
     dart_api_key: SecretStr | None = None
+    dart_api_key_2: SecretStr | None = None  # fallback once dart_api_key hits its daily quota
 
     data_root: Path = DEFAULT_DATA_ROOT
     layer1a_db: Path
