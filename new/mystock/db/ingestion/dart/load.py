@@ -210,6 +210,7 @@ def load_filing_page(
     page_count: int,
     corp_code: str | None,
     last_reprt_at: str | None,
+    pblntf_ty: str | None = None,
     api_status: str | None,
     api_message: str | None,
     fetched_at: str | None = None,
@@ -234,6 +235,8 @@ def load_filing_page(
         params["corp_code"] = corp_code
     if last_reprt_at is not None:
         params["last_reprt_at"] = last_reprt_at
+    if pblntf_ty is not None:
+        params["pblntf_ty"] = pblntf_ty
     with conn:
         fetch_id = _record_fetch(
             conn,

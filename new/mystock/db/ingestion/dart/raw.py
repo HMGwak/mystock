@@ -24,6 +24,16 @@ def company_path(dart_raw_dir: Path, corp_code: str) -> Path:
     return Path(dart_raw_dir) / "company" / f"{corp_code}.json.gz"
 
 
+def filing_page_path(
+    dart_raw_dir: Path, bgn_de: str, end_de: str, page_no: int, *, scope: str | None = None
+) -> Path:
+    """Path for one immutable ``list.json`` response page."""
+    directory = Path(dart_raw_dir) / "filings"
+    if scope is not None:
+        directory /= scope
+    return directory / f"{bgn_de}_{end_de}" / f"page_{page_no:05d}.json.gz"
+
+
 def financials_path(
     dart_raw_dir: Path,
     corp_code: str,

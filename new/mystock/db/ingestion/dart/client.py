@@ -286,12 +286,22 @@ def parse_list_envelope(
     )
     total_count = payload.get("total_count")
     total_page = payload.get("total_page")
+
+    def _int_or_none(value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str) and value.strip().isdigit():
+            return int(value.strip())
+        return None
+
     return (
         status,
         message,
         rows,
-        int(total_count) if isinstance(total_count, int) else None,
-        int(total_page) if isinstance(total_page, int) else None,
+        _int_or_none(total_count),
+        _int_or_none(total_page),
     )
 
 
@@ -346,6 +356,7 @@ class DartClient:
         page_count: int = 100,
         corp_code: str | None = None,
         last_reprt_at: Literal["Y", "N"] | None = None,
+        pblntf_ty: Literal["A"] | None = None,
     ) -> DartListEnvelope:
         """list.json: one page of filings in [bgn_de, end_de] (YYYYMMDD).
 
@@ -363,6 +374,8 @@ class DartClient:
             params["corp_code"] = corp_code
         if last_reprt_at is not None:
             params["last_reprt_at"] = last_reprt_at
+        if pblntf_ty is not None:
+            params["pblntf_ty"] = pblntf_ty
         body, http_status = self._get_with_retry("list.json", params)
         fetched_at = _utcnow()
         status, message, rows, total_count, total_page = parse_list_envelope(

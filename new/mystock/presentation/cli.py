@@ -4,6 +4,8 @@
     mystock-l1 krx replace --from D --to D                 live re-fetch a window (disabled)
     mystock-l1 dart reload                                  rebuild L1a from raw files
     mystock-l1 dart backfill --year Y [--max-calls N]       live financials backfill
+    mystock-l1 dart filings --from D --to D [--max-calls N] live filing-list collection
+    mystock-l1 dart reconcile --year Y [--strict]         diagnose filing/financial coverage
     mystock-l1 status                                       what is in layer1a.db
 
 ``krx update`` fetches straight into the DB - no raw file is written, and each
@@ -40,13 +42,22 @@ from mystock.db.ingestion.dart import raw as dart_raw
 from mystock.db.ingestion.dart.backfill import BackfillResult, backfill_year
 from mystock.db.ingestion.dart.client import (
     COMPANY_FIELDS,
+    FILING_FIELDS,
     FINANCIAL_FIELDS,
     DartClient,
     parse_corp_list_zip,
     parse_envelope,
     parse_flat_envelope,
+    parse_list_envelope,
 )
-from mystock.db.ingestion.dart.load import load_company, load_corp_list, load_financials
+from mystock.db.ingestion.dart.filings import FilingCollectionResult, collect_filings
+from mystock.db.ingestion.dart.load import (
+    load_company,
+    load_corp_list,
+    load_filing_page,
+    load_financials,
+)
+from mystock.db.ingestion.dart.reconcile import ReconciliationResult, reconcile_year
 from mystock.db.ingestion.krx.client import MARKETS, KrxAuthError, KrxClient, KrxError
 from mystock.db.ingestion.krx.load import load_day, verify_day
 from mystock.db.storage.connection import open_layer1a
@@ -222,6 +233,37 @@ def _cmd_dart_reload(_args: argparse.Namespace) -> int:
             )
             fin_rows += written
         print(f"dart financials: {len(fin_files)} file(s), {fin_rows:,} rows (no API calls)")
+
+        filing_files = sorted((settings.dart_raw_dir / "filings").rglob("*.json.gz"))
+        filing_rows = 0
+        for path in filing_files:
+            window = path.parent.name.split("_", 1)
+            stem = path.name.removesuffix(".json.gz")
+            page_text = stem.removeprefix("page_").split("_", 1)[0]
+            if len(window) != 2 or not page_text.isdigit():
+                continue
+            bgn_de, end_de = window
+            page_no = int(page_text)
+            pblntf_ty = "A" if path.parent.parent.name == "regular" else None
+            status, message, rows, _total_count, _total_page = parse_list_envelope(
+                dart_raw.read_gzip(path), FILING_FIELDS
+            )
+            _, inserted = load_filing_page(
+                conn,
+                rows,
+                bgn_de=bgn_de,
+                end_de=end_de,
+                page_no=page_no,
+                page_count=100,
+                corp_code=None,
+                last_reprt_at=None,
+                pblntf_ty=pblntf_ty,
+                api_status=status,
+                api_message=message,
+                raw_file=str(path.relative_to(settings.data_root)),
+            )
+            filing_rows += inserted
+        print(f"dart filings: {len(filing_files)} file(s), {filing_rows:,} new filings")
     finally:
         conn.close()
     return 0
@@ -275,6 +317,95 @@ def _cmd_dart_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_dart_filings(args: argparse.Namespace) -> int:
+    settings = Settings()
+    keys = [k for k in (settings.dart_api_key, settings.dart_api_key_2) if k is not None]
+    if not keys:
+        print("DART_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
+        return 2
+
+    conn = open_layer1a(settings.layer1a_db)
+    combined = FilingCollectionResult()
+    resume_from: tuple[int, int] | None = None
+    try:
+        for key_index, key in enumerate(keys, start=1):
+            remaining = None if args.max_calls is None else args.max_calls - combined.calls_made
+            if remaining is not None and remaining <= 0:
+                break
+            with DartClient(key.get_secret_value()) as client:
+                result = collect_filings(
+                    conn,
+                    client,
+                    settings.dart_raw_dir,
+                    settings.data_root,
+                    start=args.start,
+                    end=args.end,
+                    max_calls=remaining,
+                    resume_from=resume_from,
+                    pblntf_ty="A" if args.regular_only else None,
+                )
+            combined.windows = max(combined.windows, result.windows)
+            combined.calls_made += result.calls_made
+            combined.pages_loaded += result.pages_loaded
+            combined.filings_inserted += result.filings_inserted
+            combined.quota_exhausted = result.quota_exhausted
+            if result.complete:
+                break
+            if (
+                result.quota_exhausted
+                and result.next_window_index is not None
+                and key_index < len(keys)
+            ):
+                resume_from = (result.next_window_index, result.next_page_no or 1)
+                print(f"  key {key_index} quota exhausted, switching to key {key_index + 1}")
+            else:
+                break
+    finally:
+        conn.close()
+
+    print(
+        f"\nfilings: {combined.windows} windows, {combined.calls_made} API calls,"
+        f" {combined.pages_loaded} pages, {combined.filings_inserted:,} new filings"
+        f"{' (regular disclosures only)' if args.regular_only else ''}"
+        f"{' (all configured keys exhausted)' if combined.quota_exhausted else ''}"
+    )
+    return 0
+
+
+def _print_reconcile_sample(result: ReconciliationResult, sample_size: int = 10) -> None:
+    print(f"  finance -> filing missing: {result.missing_count:,}")
+    for item in result.missing_finance_filings[:sample_size]:
+        print(
+            f"    {item.rcept_no} corp={item.corp_code or '-'}"
+            f" year={item.bsns_year or '-'} report={item.reprt_code or '-'}"
+        )
+    print(f"  regular filing -> finance absent: {result.regular_missing_count:,}")
+    for item in result.missing_regular_finance[:sample_size]:
+        alternate = item.alternate_financial_rcept_no or "-"
+        print(
+            f"    {item.rcept_no} corp={item.corp_code} report={item.reprt_code}"
+            f" {'correction' if item.is_correction else 'original'}"
+            f" listed_backfill={'yes' if item.listed_backfill_eligible else 'no'}"
+            f" alternate={alternate}"
+        )
+
+
+def _cmd_dart_reconcile(args: argparse.Namespace) -> int:
+    settings = Settings()
+    conn = open_layer1a(settings.layer1a_db)
+    try:
+        result = reconcile_year(conn, args.year)
+    finally:
+        conn.close()
+
+    print(f"DART reconcile {args.year}: {result.financial_count:,} distinct financial receipts")
+    _print_reconcile_sample(result)
+    if args.strict and result.missing_count:
+        print("strict: finance -> filing mismatches found", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _cmd_status(_args: argparse.Namespace) -> int:
     settings = Settings()
     conn = open_layer1a(settings.layer1a_db)
@@ -290,6 +421,9 @@ def _cmd_status(_args: argparse.Namespace) -> int:
         company = conn.execute("SELECT COUNT(*) FROM dart_company").fetchone()[0]
         financial = conn.execute("SELECT COUNT(*) FROM dart_financial_row").fetchone()[0]
         filing = conn.execute("SELECT COUNT(*) FROM dart_filing").fetchone()[0]
+        filing_fetches = conn.execute(
+            "SELECT COUNT(*) FROM fetch WHERE source='dart' AND endpoint='list.json'"
+        ).fetchone()[0]
     finally:
         conn.close()
 
@@ -302,7 +436,7 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     print(f"  dart corp      : {corp:,}")
     print(f"  dart company   : {company:,}")
     print(f"  dart financial : {financial:,}")
-    print(f"  dart filing    : {filing:,} (list.json not fetched yet)")
+    print(f"  dart filing    : {filing:,} ({filing_fetches:,} list.json pages fetched)")
     return 0
 
 
@@ -325,7 +459,7 @@ def build_parser() -> argparse.ArgumentParser:
     dart_sub = dart.add_subparsers(dest="dart_command", required=True)
 
     dart_reload = dart_sub.add_parser(
-        "reload", help="원본 파일에서 L1a 재적재 (corp/company/financials, API 호출 없음)"
+        "reload", help="원본 파일에서 L1a 재적재 (corp/company/financials/filings, API 호출 없음)"
     )
     dart_reload.set_defaults(func=_cmd_dart_reload)
 
@@ -340,6 +474,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--report-codes", default="11011,11012,11013,11014", help="comma-separated"
     )
     dart_backfill.set_defaults(func=_cmd_dart_backfill)
+
+    dart_filings = dart_sub.add_parser(
+        "filings", help="DART list.json 공시목록을 기간별로 수집 (3개월 창·페이지 순회)"
+    )
+    dart_filings.add_argument("--from", dest="start", required=True, type=_iso_date, help="시작일")
+    dart_filings.add_argument("--to", dest="end", required=True, type=_iso_date, help="종료일")
+    dart_filings.add_argument(
+        "--max-calls", type=int, default=None, help="이번 실행의 총 API 호출 상한 (모든 키 합산)"
+    )
+    dart_filings.add_argument(
+        "--regular-only",
+        action="store_true",
+        help="정기공시(A: 사업·반기·분기 및 그 정정)만 수집",
+    )
+    dart_filings.set_defaults(func=_cmd_dart_filings)
+
+    dart_reconcile = dart_sub.add_parser(
+        "reconcile", help="재무제표 receipt와 list.json 공시 수집 범위 진단"
+    )
+    dart_reconcile.add_argument("--year", required=True, help="bsns_year (예: 2025)")
+    dart_reconcile.add_argument(
+        "--strict", action="store_true", help="재무제표 receipt 누락 시 실패(exit 1)"
+    )
+    dart_reconcile.set_defaults(func=_cmd_dart_reconcile)
 
     status = sub.add_parser("status", help="layer1a.db 현황")
     status.set_defaults(func=_cmd_status)
