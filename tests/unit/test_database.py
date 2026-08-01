@@ -45,12 +45,12 @@ def test_price_daily_first_write_wins(tmp_path: Path) -> None:
         " security_id, trade_date, open_text, high_text, low_text, close_text, volume_text,"
         " amount_text, marcap_text, listed_shares_text, source, first_ingested_at"
         " ) VALUES (1, '2026-07-30', '70000', '71000', '69000', '70500', '12345678',"
-        " NULL, NULL, NULL, 'fdr', '2026-07-31T00:00:00.000Z')"
+        " NULL, NULL, NULL, 'krx', '2026-07-31T00:00:00.000Z')"
     )
     cursor = conn.execute(
         "INSERT OR IGNORE INTO l1b_price_daily ("
         " security_id, trade_date, close_text, source, first_ingested_at"
-        " ) VALUES (1, '2026-07-30', '99999', 'fdr', '2026-07-31T01:00:00.000Z')"
+        " ) VALUES (1, '2026-07-30', '99999', 'krx', '2026-07-31T01:00:00.000Z')"
     )
     assert cursor.rowcount == 0
     row = conn.execute(
@@ -65,7 +65,7 @@ def test_price_daily_first_write_wins(tmp_path: Path) -> None:
         None,
         None,
         None,
-        "fdr",
+        "krx",
         "2026-07-31T00:00:00.000Z",
     )
     conn.close()

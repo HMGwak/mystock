@@ -10,13 +10,14 @@ checked first, then any 6-char window, matched against known l1b_security
 codes (leading-zero codes match verbatim - no integer conversion anywhere).
 Rows with no known code are skipped and flagged.
 
-Write rules (documented exception to first-write-wins):
+Write rules (defensive upsert; normal resume never revisits an already-normalized
+raw file, so the EXISTING branch below is not expected to fire in practice):
 - MISSING (security_id, trade_date): INSERT the full row with source='krx'
   (open/high/low/close/volume/amount/marcap/listed_shares).
-- EXISTING row (e.g. from the FDR backfill): NULL-FILL ONLY - UPDATE sets
-  marcap_text / listed_shares_text / amount_text (and open/high/low where the
-  existing column IS NULL) exclusively onto NULL columns; non-NULL values are
-  never overwritten and the existing row's ``source`` is left untouched.
+- EXISTING row: NULL-FILL ONLY - UPDATE sets marcap_text / listed_shares_text /
+  amount_text (and open/high/low where the existing column IS NULL)
+  exclusively onto NULL columns; non-NULL values are never overwritten and the
+  existing row's ``source`` is left untouched.
 
 Every attempt writes exactly one l1a_normalization_run row keyed by
 (raw_file_id, NORMALIZER_VERSION); re-normalizing the same raw file with the

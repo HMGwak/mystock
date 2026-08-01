@@ -53,8 +53,6 @@ def _settings(tmp_path: Path) -> Settings:
         l1_dart_financials_dir=raw_root / "dart" / "financials",
         l1_dart_filings_dir=raw_root / "dart" / "filings",
         l1_dart_company_dir=raw_root / "dart" / "company",
-        l1_market_snapshots_dir=raw_root / "market" / "snapshots",
-        l1_market_ohlcv_dir=raw_root / "market" / "ohlcv",
     )
 
 

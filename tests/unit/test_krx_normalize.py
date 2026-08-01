@@ -44,15 +44,18 @@ def test_normalize_inserts_new_rows_fully(db_conn, tmp_path):
     }
 
 
-def test_normalize_null_fills_existing_fdr_row_only(db_conn, tmp_path):
+def test_normalize_null_fills_existing_partial_row_only(db_conn, tmp_path):
     ids = _seed_securities(db_conn)
-    # FDR-style pre-existing row: close/volume set, marcap/amount/open NULL.
+    # Defensive case: a pre-existing partial row, close/volume set,
+    # marcap/amount/open NULL (normalize_krx_bydd never revisits an
+    # already-normalized raw file in normal operation; this exercises the
+    # NULL-fill branch directly).
     db_conn.execute(
         "INSERT INTO l1b_price_daily ("
         " security_id, trade_date, open_text, high_text, low_text, close_text,"
         " volume_text, amount_text, marcap_text, listed_shares_text, source,"
         " first_ingested_at"
-        " ) VALUES (?, ?, NULL, NULL, NULL, '208000', '999', NULL, NULL, NULL, 'fdr', ?)",
+        " ) VALUES (?, ?, NULL, NULL, NULL, '208000', '999', NULL, NULL, NULL, 'other', ?)",
         (ids["005930"], DAY.isoformat(), "2026-07-30T01:00:00.000+00:00"),
     )
     db_conn.commit()
@@ -61,13 +64,13 @@ def test_normalize_null_fills_existing_fdr_row_only(db_conn, tmp_path):
     assert result.inserted_rows == 1  # SK하이닉스 is new
     assert result.null_filled_rows == 1
     row = _price_row(db_conn, ids["005930"])
-    assert row["close_text"] == "208000"  # FDR value untouched
+    assert row["close_text"] == "208000"  # pre-existing value untouched
     assert row["volume_text"] == "999"  # non-NULL volume untouched
     assert row["marcap_text"] == "1218949089768000"  # NULL-filled
     assert row["listed_shares_text"] == "5846278608"
     assert row["amount_text"] == "2573016300000"
     assert row["open_text"] == "207000"  # NULL open filled too
-    assert row["source"] == "fdr"  # provenance preserved
+    assert row["source"] == "other"  # provenance preserved
 
 
 def test_isu_cd_suffix_matching_including_leading_zeros(db_conn, tmp_path):

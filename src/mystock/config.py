@@ -25,8 +25,6 @@ _L1_DIRS: tuple[tuple[str, Path], ...] = (
     ("l1_dart_financials_dir", Path("dart/financials")),
     ("l1_dart_filings_dir", Path("dart/filings")),
     ("l1_dart_company_dir", Path("dart/company")),
-    ("l1_market_snapshots_dir", Path("market/snapshots")),
-    ("l1_market_ohlcv_dir", Path("market/ohlcv")),
     ("l1_market_krx_openapi_dir", Path("market/krx_openapi")),
 )
 
@@ -50,8 +48,6 @@ class Settings(BaseSettings):
     l1_dart_financials_dir: Path
     l1_dart_filings_dir: Path
     l1_dart_company_dir: Path
-    l1_market_snapshots_dir: Path
-    l1_market_ohlcv_dir: Path
     l1_market_krx_openapi_dir: Path
 
     @model_validator(mode="before")

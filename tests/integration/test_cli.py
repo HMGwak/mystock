@@ -1,7 +1,7 @@
 """Integration tests for the CLI (plan todo 16).
 
 tmp DB (real migrations, tmp DATA_ROOT) + fake external services via
-monkeypatch: no network, no real DART/FDR calls.
+monkeypatch: no network, no real DART/KRX calls.
 """
 
 from __future__ import annotations

@@ -19,9 +19,6 @@ ReportCode = Literal["11013", "11012", "11014", "11011"]
 # Consolidated (연결재무제표) vs separate (별도재무제표); never mixed within a report.
 StatementScope = Literal["CFS", "OFS"]
 
-# Upstream data providers; used for quota accounting and raw-file provenance.
-SourceName = Literal["dart", "market"]
-
 # Semantics of a reported value's time window (thstrm vs thstrm_add_amount etc.).
 ValueSemantics = Literal["instant", "quarter", "ytd", "annual", "unknown"]
 

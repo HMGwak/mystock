@@ -79,8 +79,7 @@ def test_path_defaults_live_under_project_data() -> None:
     assert settings.l1_dart_financials_dir == settings.l1_raw_dir / "dart" / "financials"
     assert settings.l1_dart_filings_dir == settings.l1_raw_dir / "dart" / "filings"
     assert settings.l1_dart_company_dir == settings.l1_raw_dir / "dart" / "company"
-    assert settings.l1_market_snapshots_dir == settings.l1_raw_dir / "market" / "snapshots"
-    assert settings.l1_market_ohlcv_dir == settings.l1_raw_dir / "market" / "ohlcv"
+    assert settings.l1_market_krx_openapi_dir == settings.l1_raw_dir / "market" / "krx_openapi"
 
 
 def test_data_root_override_cascades(tmp_path: Path) -> None:
@@ -89,7 +88,7 @@ def test_data_root_override_cascades(tmp_path: Path) -> None:
     assert settings.db_path == tmp_path / "db" / "mystock.db"
     assert settings.l1_raw_dir == tmp_path / "l1_raw"
     assert settings.l1_dart_filings_dir == tmp_path / "l1_raw" / "dart" / "filings"
-    assert settings.l1_market_ohlcv_dir == tmp_path / "l1_raw" / "market" / "ohlcv"
+    assert settings.l1_market_krx_openapi_dir == tmp_path / "l1_raw" / "market" / "krx_openapi"
 
 
 def test_explicit_path_override_wins(tmp_path: Path) -> None:

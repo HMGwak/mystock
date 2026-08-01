@@ -16,7 +16,6 @@ from mystock.domain import (
     RawFileId,
     ReportCode,
     SecurityId,
-    SourceName,
     StatementScope,
     ValueSemantics,
 )
@@ -34,7 +33,6 @@ def test_newtypes_behave_as_int() -> None:
 def test_literal_domains_match_spec() -> None:
     assert set(get_args(ReportCode)) == {"11013", "11012", "11014", "11011"}
     assert set(get_args(StatementScope)) == {"CFS", "OFS"}
-    assert set(get_args(SourceName)) == {"dart", "market"}
     assert set(get_args(ValueSemantics)) == {"instant", "quarter", "ytd", "annual", "unknown"}
     assert set(get_args(IndicatorStatus)) == {"ok", "missing", "not_applicable", "invalid_input"}
 
@@ -87,7 +85,6 @@ def test_market_point_is_frozen_and_decimal() -> None:
         listed_shares=Decimal("5969782550"),
     )
     assert point.currency == "KRW"
-    assert point.source == "market"
     assert isinstance(point.market_cap, Decimal)
     with pytest.raises(dataclasses.FrozenInstanceError):
         point.close = Decimal("0")  # type: ignore[misc]

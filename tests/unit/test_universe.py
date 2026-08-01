@@ -5,8 +5,9 @@ l1b_corporation_profile / security / l1b_price_daily - the builder reads L1
 only, so L1 fixtures are the honest boundary.
 
 Scenarios:
-- preferred-share rule table: FDR Name '우'/'우B'/'우(전환)' variants, Dept
-  containing '우선주', code suffixes {5,7,9,K,L,M,N}; 005930 kept, 005935 dropped
+- preferred-share rule table: security-name '우'/'우B'/'우(전환)' variants, a
+  department field containing '우선주', code suffixes {5,7,9,K,L,M,N};
+  005930 kept, 005935 dropped
 - market rule: KOSPI/KOSDAQ only, corp_class fallback when Market is NULL
 - price rule: absent from the latest price_daily date -> excluded (delisted/suspended)
 - financial separation: KSIC 64-66 excluded from the default universe
@@ -186,7 +187,7 @@ def test_market_rule_excludes_konex_and_unknown(db_conn: sqlite3.Connection) -> 
 
 
 def test_market_rule_corp_class_fallback(db_conn: sqlite3.Connection) -> None:
-    # FDR Market column not stored (NULL): corp_class Y/K still lists the corp.
+    # security.market not stored (NULL): corp_class Y/K still lists the corp.
     kospi_id = _add_corp(db_conn, "유가기업", corp_class="Y")
     _add_security(db_conn, kospi_id, "111110", "유가기업", None)
     kosdaq_id = _add_corp(db_conn, "코스닥기업", corp_class="K")

@@ -13,7 +13,6 @@ from mystock.domain.identifiers import (
     CorporationId,
     ReportCode,
     SecurityId,
-    SourceName,
     StatementScope,
     ValueSemantics,
 )
@@ -50,10 +49,10 @@ class FinancialFact:
 
 @dataclass(frozen=True)
 class MarketPoint:
-    """One end-of-day market observation for a security.
+    """One end-of-day price observation for a security (from l1b_price_daily).
 
-    Snapshot (KRX-MARCAP) rows carry all fields; OHLCV-only rows leave
-    ``market_cap``/``listed_shares`` as None.
+    ``close`` is always present; ``market_cap``/``listed_shares`` are None when
+    the underlying row lacks them.
     """
 
     security_id: SecurityId
@@ -62,7 +61,6 @@ class MarketPoint:
     market_cap: Decimal | None
     listed_shares: Decimal | None
     currency: str = "KRW"
-    source: SourceName = "market"
 
 
 @dataclass(frozen=True)

@@ -319,7 +319,7 @@ def _cmd_ingest_market_krx(
 
 
 def _cmd_ingest_market(args: argparse.Namespace) -> int:
-    """시세 수집은 KRX OpenAPI만 사용 (FDR 경로 제거)."""
+    """시세 수집은 KRX OpenAPI만 사용한다."""
     rt = _open_runtime()
     day = args.date  # optional single-day end bound
     year_from = args.krx_from

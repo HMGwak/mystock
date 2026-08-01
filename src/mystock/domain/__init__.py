@@ -9,7 +9,6 @@ from mystock.domain.identifiers import (
     RawFileId,
     ReportCode,
     SecurityId,
-    SourceName,
     StatementScope,
     ValueSemantics,
 )
@@ -25,7 +24,6 @@ __all__ = [
     "RawFileId",
     "ReportCode",
     "SecurityId",
-    "SourceName",
     "StatementScope",
     "ValueSemantics",
 ]

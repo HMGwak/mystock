@@ -22,12 +22,12 @@ point-in-time compute snapshot.
 
 Real-API smoke (``-m real``, requires MYSTOCK_REAL=1 and DART_API_KEY in .env;
 deselected by default via pyproject addopts): real DART ingestion of 3
-companies for one year + one real FDR snapshot. OFS-only selection rule
-(deterministic): from the FDR KRX-MARCAP snapshot, KOSDAQ common shares by
-market cap ascending (stock_code tiebreak); the FIRST candidate whose CFS
-request returns vendor status 013 (i.e. ingest falls back to OFS) is adopted;
-corp_class='K' is then verified via company.json. Raw responses are copied
-into tests/fixtures/real/ and scanned for the API key.
+companies for one year + one real KRX trading day. OFS-only selection rule
+(deterministic): from that day's KRX-sourced l1b_price_daily marcap, KOSDAQ
+common shares by market cap ascending (stock_code tiebreak); the FIRST
+candidate whose CFS request returns vendor status 013 (i.e. ingest falls back
+to OFS) is adopted; corp_class='K' is then verified via company.json. Raw
+responses are copied into tests/fixtures/real/ and scanned for the API key.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ import gzip
 import json
 import os
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -63,8 +63,13 @@ API_KEY = "e2e-test-key-not-real"
 SAMSUNG_CORP = "00126380"
 BANK_CORP = "00987654"
 RECEIPT_DATE = "2026-03-31"  # fixture 사업보고서 접수일 (list.json would supply rcept_dt)
-AS_OF = datetime(2026, 7, 31, tzinfo=UTC)
-INGESTED_THROUGH = datetime(2026, 8, 1, tzinfo=UTC)
+# Relative to real time (not a fixed calendar date): accepted_at/RECEIPT_DATE
+# and TRADE_DATE below are fixed past dates, always < AS_OF. INGESTED_THROUGH
+# gives ingest_dart_report's real wall-clock created_at a full day of slack
+# past AS_OF, so the look-ahead guard (created_at <= ingested_through) never
+# flakes out from the suite happening to run right at a UTC day boundary.
+AS_OF = datetime.now(UTC)
+INGESTED_THROUGH = AS_OF + timedelta(days=1)
 TRADE_DATE = "2026-07-30"
 
 # Hand-calculated expectations (amounts in the fixture are 천원; ratios unitless).

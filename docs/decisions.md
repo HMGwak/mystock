@@ -98,3 +98,23 @@
   - 스키마 0007: `l1b_price_daily` 재구축 (FK 참조 없어 안전), `source DEFAULT 'krx'`.
   - `VACUUM` 으로 재구축 두 번(0006, 0007) 이 남긴 여유 페이지 정리. 1.6GB -> 1.5GB (FDR 삭제분 반영).
   - `apply_schema` 의 내장 pre-migration 백업(`*.backup-*`)은 실행마다 자동 생성됨 - 매번 삭제 필요.
+
+---
+
+## [2026-08-01] 08. 소스 코드 내 FDR 언급 전면 제거
+
+- **결정 (Decision)**: `src/`, `tests/` 전체에서 FDR 관련 죽은 코드·문구를 제거. KRX 가 시세를 전담하므로 FDR 은 코드베이스 어디에도 남기지 않는다.
+- **발견한 것**:
+  - `domain/facts.py` `MarketPoint.source` 필드 기본값이 `"market"`(FDR 리터럴)이었고, 유일한 생성 지점(`compute/reader.py`)이 이 필드를 아예 안 채워 넣어 늘 기본값만 쓰였으며, 다운스트림에서 읽는 곳이 0곳 - 완전한 죽은 필드.
+  - `domain/identifiers.py` `SourceName = Literal["dart", "market"]` - `"krx"` 조차 없는 타입이었고 위 필드 외 쓰는 곳 없음.
+  - `config.py` 의 `l1_market_snapshots_dir`/`l1_market_ohlcv_dir` - 07 단계에서 이미 지운 `data/l1_raw/market/{snapshots,ohlcv}/` 를 가리키던 죽은 Settings 필드.
+- **변경 사항 (What Changed)**:
+  - `MarketPoint.source`, `SourceName` 타입 삭제.
+  - `config.py` 죽은 경로 필드 2개 삭제, 관련 테스트 갱신.
+  - `db/ingestion/krx/normalize.py`, `presentation/cli.py` 의 FDR 언급 docstring/주석을 현재 사실에 맞게 재작성 (NULL-fill 로직 자체는 유지 - 정상 흐름에서는 재정규화가 없어 이론상 도달 안 하지만, 방어적 upsert 로 의미는 있음).
+  - 테스트 내 `'fdr'` 리터럴을 중립적 값(`'krx'`/`'other'`)으로 교체, FDR 을 언급하던 주석 재작성. 테스트 동작(PK 충돌, NULL-fill 메커니즘)은 무변경.
+  - `tests/integration/test_e2e.py`: 무관한 버그 발견·수정 - `AS_OF`/`INGESTED_THROUGH` 가 `2026-07-31`/`2026-08-01` 로 고정돼 있었는데, 실제 벽시계가 08-01 자정을 넘기면서 look-ahead 가드(`created_at <= ingested_through`)에 걸려 전 테스트가 깨졌다. 실행 시점 기준 상대 날짜로 교체.
+- **하지 않은 것 (의도적)**:
+  - 이미 적용된 스키마 파일(0001, 0003, 0004, 0005)의 `'market'`/`'fdr'` 주석·리터럴은 **수정하지 않음** - 체크섬으로 보호되는 이력 기록이라 수정 시 `apply_schema` 의 변조 감지가 걸린다.
+  - `l1a_ingestion_run`/`l1a_raw_file` 의 `CHECK (source IN ('dart','market','krx'))` 에서 `'market'` 제거는 **시도하지 않음**. `l1a_raw_file` 은 `l1a_normalization_run` 의 FK 대상이고 `l1a_ingestion_run` 은 `l1a_raw_file` 의 FK 대상인데, `apply_schema` 가 파일마다 트랜잭션으로 감싸 `PRAGMA foreign_keys` 를 끌 수 없다(0006 에서 이미 확인한 동일 제약). 현재 `src/` 어디에도 `'market'` 소스값을 만드는 코드가 없어 무해하게 방치.
+  - `decisions.md`(이 문서) 와 `AGENTS.md`/`README.md` 의 FDR 언급은 유지 - FDR 의 부재를 설명하는 이력 기록이며, 이 문서 자체가 "추가만 하는 이력 로그"로 설계됨.
