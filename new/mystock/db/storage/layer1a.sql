@@ -22,9 +22,21 @@ CREATE TABLE IF NOT EXISTS fetch (
     api_status   TEXT,                          -- DART envelope status ('000','013'); NULL for KRX
     api_message  TEXT,                          -- DART envelope message; NULL for KRX
     row_count    INTEGER NOT NULL DEFAULT 0,    -- 0 is normal (non-trading day / no data)
-    raw_file     TEXT,                          -- path relative to DATA_ROOT
-    UNIQUE (source, endpoint, params_json)      -- the whole resume story is this one key
+    raw_file     TEXT                           -- path relative to DATA_ROOT
 ) STRICT;
+
+-- Every source/endpoint gets one fetch row per distinct params - re-fetching
+-- the same request is always a no-op resume-skip or a values-refresh upsert.
+--
+-- DART financials (fnlttSinglAcntAll.json) is the one exception, excluded by
+-- the WHERE clause below: the SAME request params can legitimately return
+-- DIFFERENT content over time (a correction/정정 issues a new rcept_no), so
+-- every attempt is preserved as its own row instead of being collapsed into
+-- one. See dart_financial_row: resume/skip for that endpoint is an
+-- application-level decision (does dart_financial_row already have this
+-- rcept_no?), not a database constraint.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_fetch_key ON fetch (source, endpoint, params_json)
+    WHERE NOT (source = 'dart' AND endpoint = 'fnlttSinglAcntAll.json');
 
 
 -- KRX daily quotes: all 15 OutBlock_1 fields, verbatim.
@@ -51,3 +63,130 @@ CREATE TABLE IF NOT EXISTS krx_daily_quote (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS ix_krx_daily_quote_isu_cd ON krx_daily_quote (isu_cd);
+
+
+-- DART corp roster (corpCode.xml). Latest-per-corp_code, not a dated snapshot:
+-- a full pull is 118,578 rows and most of it is unchanged day to day, so
+-- accumulating one full copy per pull would be pointless bulk, not
+-- losslessness. The loader only writes a row when modify_date actually
+-- differs from what is stored. fetch.params_json = {"as_of": "<pull day>"}
+-- still logs each pull attempt (audit trail), independent of this table's
+-- row count.
+CREATE TABLE IF NOT EXISTS dart_corp (
+    fetch_id      INTEGER NOT NULL REFERENCES fetch (id),  -- last fetch that touched this row
+    corp_code     TEXT PRIMARY KEY,   -- corp_code
+    corp_name     TEXT,               -- corp_name
+    corp_eng_name TEXT,               -- corp_eng_name
+    stock_code    TEXT,               -- stock_code; unlisted sends a literal ' ' - not trimmed
+    modify_date   TEXT                -- modify_date  YYYYMMDD
+) STRICT;
+
+
+-- DART company profile (company.json). A new row every fetch: address/CEO/etc
+-- can change between pulls of the same corp_code, and the point of storing
+-- this at all is to keep that history instead of only-ever-latest.
+-- fetch.params_json = {"corp_code": "...", "as_of": "<pull day>"} - repeat
+-- calls on the same day resume-skip; a later day always adds a new row.
+CREATE TABLE IF NOT EXISTS dart_company (
+    fetch_id      INTEGER PRIMARY KEY REFERENCES fetch (id),
+    corp_code     TEXT NOT NULL,   -- corp_code
+    corp_name     TEXT,            -- corp_name
+    corp_name_eng TEXT,            -- corp_name_eng
+    stock_name    TEXT,            -- stock_name
+    stock_code    TEXT,            -- stock_code
+    ceo_nm        TEXT,            -- ceo_nm (comma-joined when multiple)
+    corp_cls      TEXT,            -- corp_cls   Y|K|N|E
+    jurir_no      TEXT,            -- jurir_no
+    bizr_no       TEXT,            -- bizr_no
+    adres         TEXT,            -- adres
+    hm_url        TEXT,            -- hm_url
+    ir_url        TEXT,            -- ir_url
+    phn_no        TEXT,            -- phn_no
+    fax_no        TEXT,            -- fax_no
+    induty_code   TEXT,            -- induty_code  3-5 chars, variable width
+    est_dt        TEXT,            -- est_dt       YYYYMMDD
+    acc_mt        TEXT             -- acc_mt       MM
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS ix_dart_company_corp_code ON dart_company (corp_code);
+
+
+-- DART filing list (list.json). Schema inferred from the existing parser
+-- (parse_filing_list) plus the fields it parses but discards - NOT yet
+-- verified against a real payload, because no list.json has ever been
+-- fetched (data/l1_raw/dart/filings/ is empty). Verify and correct this
+-- table once a real response is captured.
+--
+-- rcept_no is DART's own globally-unique receipt number, so it is a safe
+-- natural key independent of fetch identity: re-querying an overlapping date
+-- window and finding the same filing again is a harmless no-op insert.
+CREATE TABLE IF NOT EXISTS dart_filing (
+    fetch_id   INTEGER NOT NULL REFERENCES fetch (id),
+    rcept_no   TEXT PRIMARY KEY,   -- rcept_no
+    corp_code  TEXT,               -- corp_code
+    corp_name  TEXT,               -- corp_name   (parsed today, never persisted)
+    stock_code TEXT,               -- stock_code  (parsed today, never persisted)
+    corp_cls   TEXT,               -- corp_cls    (parsed today, never persisted)
+    report_nm  TEXT,               -- report_nm
+    flr_nm     TEXT,               -- flr_nm      제출인명 (currently dropped entirely)
+    rcept_dt   TEXT,               -- rcept_dt    YYYYMMDD - the watermark column
+    rm         TEXT                -- rm          비고 (currently dropped entirely)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS ix_dart_filing_corp_code ON dart_filing (corp_code);
+CREATE INDEX IF NOT EXISTS ix_dart_filing_rcept_dt ON dart_filing (rcept_dt);
+
+
+-- DART financial statement line items (fnlttSinglAcntAll.json). The full
+-- 21-field vocabulary across all 11 observed key-set variants - every field
+-- the API can send, including the ones the old normalizer dropped:
+--   frmtrm_q_amount/frmtrm_q_nm - missing entirely; frmtrm_q_amount alone is
+--     a real amount column absent from 61% of statement rows in the old path
+--   thstrm_nm/frmtrm_nm/bfefrmtrm_nm - the actual period labels; the old path
+--     fabricated period_end from bsns_year instead of keeping these
+--   sj_nm - the Korean statement name (BS/IS/etc in Korean)
+--
+-- fs_div (CFS vs OFS) is a REQUEST parameter with no response field, so it is
+-- denormalized onto the row here (from fetch.params_json) for it to exist at
+-- all as a value you can query directly.
+--
+-- response_pos is the 0-based index of this record within the response's
+-- `list` array - the only identity every row reliably has (account_id can be
+-- the sentinel "-표준계정코드 미사용-" or repeat; there is no clean natural key).
+--
+-- No UNIQUE constraint on (corp_code,bsns_year,reprt_code,fs_div): see the
+-- partial index note on `fetch` above. A correction is a brand new fetch row
+-- with a new rcept_no, and its rows live here alongside the original's -
+-- nothing is overwritten.
+CREATE TABLE IF NOT EXISTS dart_financial_row (
+    fetch_id           INTEGER NOT NULL REFERENCES fetch (id),
+    response_pos       INTEGER NOT NULL,
+    fs_div              TEXT NOT NULL,  -- CFS | OFS (request param, not a response field)
+    rcept_no            TEXT,           -- rcept_no
+    reprt_code          TEXT,           -- reprt_code
+    bsns_year           TEXT,           -- bsns_year
+    corp_code           TEXT,           -- corp_code
+    sj_div               TEXT,          -- sj_div          BS|IS|CIS|CF|SCE
+    sj_nm                TEXT,          -- sj_nm           (dropped today)
+    account_id           TEXT,          -- account_id      incl. sentinel, stored verbatim
+    account_nm           TEXT,          -- account_nm
+    account_detail       TEXT,          -- account_detail  incl. '-' sentinel, stored verbatim
+    thstrm_nm            TEXT,          -- thstrm_nm       (dropped today)
+    thstrm_amount        TEXT,          -- thstrm_amount
+    thstrm_add_amount    TEXT,          -- thstrm_add_amount
+    frmtrm_nm            TEXT,          -- frmtrm_nm       (dropped today)
+    frmtrm_amount        TEXT,          -- frmtrm_amount
+    frmtrm_add_amount    TEXT,          -- frmtrm_add_amount
+    frmtrm_q_nm          TEXT,          -- frmtrm_q_nm     (dropped today, present on 63% of rows)
+    frmtrm_q_amount      TEXT,          -- frmtrm_q_amount (dropped today, present on 61% of rows)
+    bfefrmtrm_nm         TEXT,          -- bfefrmtrm_nm    (dropped today)
+    bfefrmtrm_amount     TEXT,          -- bfefrmtrm_amount
+    ord                  TEXT,          -- ord             verbatim text, not int-cast
+    currency             TEXT,          -- currency        KRW | USD - not a scale unit
+    PRIMARY KEY (fetch_id, response_pos)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS ix_dart_financial_row_corp_year
+    ON dart_financial_row (corp_code, bsns_year, reprt_code);
+CREATE INDEX IF NOT EXISTS ix_dart_financial_row_rcept_no
+    ON dart_financial_row (rcept_no);

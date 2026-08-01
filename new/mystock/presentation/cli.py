@@ -2,10 +2,16 @@
 
     mystock-l1 krx fetch [--date D] [--from D] [--to D]   collect KRX days
     mystock-l1 krx reload                                 rebuild L1a from raw files
+    mystock-l1 dart reload                                rebuild L1a from raw files
     mystock-l1 status                                     what is in layer1a.db
 
-``fetch`` skips any (endpoint, params) already in ``fetch`` - a rerun over a
-covered range costs zero API calls. ``reload`` never touches the network.
+``krx fetch`` skips any (endpoint, params) already in ``fetch`` - a rerun over
+a covered range costs zero API calls. ``reload`` never touches the network.
+
+DART has no ``fetch`` subcommand yet: deciding when to call the API again
+(watermark-driven via list.json, see docs/plan) is not implemented - only the
+data structures it will read are in place (dart_filing.rcept_dt,
+dart_financial_row's rcept_no lookup).
 """
 
 from __future__ import annotations
@@ -16,7 +22,16 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from mystock.config import Settings
-from mystock.db.ingestion.krx import raw
+from mystock.db.ingestion.dart import raw as dart_raw
+from mystock.db.ingestion.dart.client import (
+    COMPANY_FIELDS,
+    FINANCIAL_FIELDS,
+    parse_corp_list_zip,
+    parse_envelope,
+    parse_flat_envelope,
+)
+from mystock.db.ingestion.dart.load import load_company, load_corp_list, load_financials
+from mystock.db.ingestion.krx import raw as krx_raw
 from mystock.db.ingestion.krx.client import (
     ENDPOINTS,
     MARKETS,
@@ -61,8 +76,8 @@ def _cmd_krx_fetch(args: argparse.Namespace) -> int:
                         skipped += 1
                         continue
                     response = client.fetch_day(market, day)
-                    path = raw.raw_path(settings.krx_raw_dir, market, day)
-                    raw.write(path, response.body)
+                    path = krx_raw.raw_path(settings.krx_raw_dir, market, day)
+                    krx_raw.write(path, response.body)
                     _, written = load_day(
                         conn,
                         market=market,
@@ -98,20 +113,76 @@ def _cmd_krx_reload(_args: argparse.Namespace) -> int:
     total = 0
     try:
         for path in files:
-            market, bas_dd = raw.market_and_date(path)
+            market, bas_dd = krx_raw.market_and_date(path)
             _, written = load_day(
                 conn,
                 market=market,  # type: ignore[arg-type]
                 bas_dd=bas_dd,
                 endpoint=ENDPOINTS[market],  # type: ignore[index]
                 params=params_for(bas_dd),
-                rows=raw.read_rows(path),
+                rows=krx_raw.read_rows(path),
                 raw_file=path.relative_to(settings.data_root),
             )
             total += written
     finally:
         conn.close()
     print(f"reloaded {len(files)} files, {total:,} rows (no API calls)")
+    return 0
+
+
+def _cmd_dart_reload(_args: argparse.Namespace) -> int:
+    settings = Settings()
+    conn = open_layer1a(settings.layer1a_db)
+    try:
+        corp_files = sorted((settings.dart_raw_dir / "corplist").glob("corpCode_*.zip"))
+        corp_changed = 0
+        for path in corp_files:
+            as_of_str = path.stem.removeprefix("corpCode_")
+            as_of = date(int(as_of_str[:4]), int(as_of_str[4:6]), int(as_of_str[6:8]))
+            entries = parse_corp_list_zip(dart_raw.read_bytes(path))
+            _, changed = load_corp_list(
+                conn, entries, as_of=as_of, raw_file=str(path.relative_to(settings.data_root))
+            )
+            corp_changed += changed
+        print(f"dart corp: {len(corp_files)} file(s), {corp_changed:,} rows changed")
+
+        company_files = sorted((settings.dart_raw_dir / "company").glob("*.json.gz"))
+        for path in company_files:
+            corp_code = path.stem.removesuffix(".json")
+            status, message, row = parse_flat_envelope(dart_raw.read_gzip(path), COMPANY_FIELDS)
+            load_company(
+                conn,
+                corp_code,
+                row,
+                as_of=date(2026, 7, 31),
+                api_status=status,
+                api_message=message,
+                raw_file=str(path.relative_to(settings.data_root)),
+            )
+        print(f"dart company: {len(company_files)} file(s) loaded")
+
+        fin_files = sorted((settings.dart_raw_dir / "financials").rglob("*.json.gz"))
+        fin_rows = 0
+        for path in fin_files:
+            corp_code, bsns_year, reprt_code, fs_div, _rcept_no = dart_raw.parse_financials_path(
+                path
+            )
+            status, message, rows = parse_envelope(dart_raw.read_gzip(path), FINANCIAL_FIELDS)
+            _, written = load_financials(
+                conn,
+                corp_code=corp_code,
+                bsns_year=bsns_year,
+                reprt_code=reprt_code,
+                fs_div=fs_div,
+                rows=rows,
+                api_status=status,
+                api_message=message,
+                raw_file=str(path.relative_to(settings.data_root)),
+            )
+            fin_rows += written
+        print(f"dart financials: {len(fin_files)} file(s), {fin_rows:,} rows (no API calls)")
+    finally:
+        conn.close()
     return 0
 
 
@@ -126,15 +197,23 @@ def _cmd_status(_args: argparse.Namespace) -> int:
             "SELECT MIN(bas_dd), MAX(bas_dd), COUNT(DISTINCT bas_dd),"
             " COUNT(DISTINCT isu_cd) FROM krx_daily_quote"
         ).fetchone()
+        corp = conn.execute("SELECT COUNT(*) FROM dart_corp").fetchone()[0]
+        company = conn.execute("SELECT COUNT(*) FROM dart_company").fetchone()[0]
+        financial = conn.execute("SELECT COUNT(*) FROM dart_financial_row").fetchone()[0]
+        filing = conn.execute("SELECT COUNT(*) FROM dart_filing").fetchone()[0]
     finally:
         conn.close()
 
     print(f"layer1a.db: {settings.layer1a_db}")
-    print(f"  fetch        : {fetches:,} ({empty:,} empty / non-trading)")
-    print(f"  krx quotes   : {quotes:,}")
+    print(f"  fetch          : {fetches:,} ({empty:,} with row_count=0)")
+    print(f"  krx quotes     : {quotes:,}")
     if span[0]:
-        print(f"  date range   : {span[0]} ~ {span[1]}  ({span[2]:,} days)")
-        print(f"  issues       : {span[3]:,}")
+        print(f"  date range     : {span[0]} ~ {span[1]}  ({span[2]:,} days)")
+        print(f"  issues         : {span[3]:,}")
+    print(f"  dart corp      : {corp:,}")
+    print(f"  dart company   : {company:,}")
+    print(f"  dart financial : {financial:,}")
+    print(f"  dart filing    : {filing:,} (list.json not fetched yet)")
     return 0
 
 
@@ -153,6 +232,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     reload_cmd = krx_sub.add_parser("reload", help="원본 파일에서 L1a 재적재 (API 호출 없음)")
     reload_cmd.set_defaults(func=_cmd_krx_reload)
+
+    dart = sub.add_parser("dart", help="DART OpenAPI 기업목록·프로필·재무제표")
+    dart_sub = dart.add_subparsers(dest="dart_command", required=True)
+    dart_reload = dart_sub.add_parser(
+        "reload", help="원본 파일에서 L1a 재적재 (corp/company/financials, API 호출 없음)"
+    )
+    dart_reload.set_defaults(func=_cmd_dart_reload)
 
     status = sub.add_parser("status", help="layer1a.db 현황")
     status.set_defaults(func=_cmd_status)

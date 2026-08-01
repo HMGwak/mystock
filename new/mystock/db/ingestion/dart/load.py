@@ -1,0 +1,259 @@
+"""Load DART responses into layer1a.db.
+
+Three different resume/write patterns, one per endpoint's real semantics
+(see docs/plan for why they differ):
+
+  dart_corp     latest-per-corp_code, only rewritten when modify_date changes
+  dart_company  a new row every fetch (history is the point)
+  dart_financial_row  a new fetch row whenever the caller decides to append
+                       (never an upsert - see load_financials)
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, date, datetime
+
+from mystock.db.ingestion.dart.client import COMPANY_FIELDS, CORP_FIELDS, FINANCIAL_FIELDS, Row
+
+CORP_COLUMNS = CORP_FIELDS
+COMPANY_COLUMNS = COMPANY_FIELDS
+FINANCIAL_COLUMNS = FINANCIAL_FIELDS
+
+
+def params_json(params: dict[str, str]) -> str:
+    """Canonical parameter text - sorted keys, so the resume key is stable."""
+    return json.dumps(params, sort_keys=True, separators=(",", ":"))
+
+
+def _record_fetch(
+    conn: sqlite3.Connection,
+    *,
+    endpoint: str,
+    params: dict[str, str],
+    row_count: int,
+    fetched_at: str | None,
+    http_status: int | None,
+    api_status: str | None,
+    api_message: str | None,
+    raw_file: str | None,
+    upsert: bool,
+) -> int:
+    stamp = fetched_at or datetime.now(UTC).isoformat(timespec="milliseconds")
+    if upsert:
+        sql = """
+        INSERT INTO fetch (source, endpoint, params_json, fetched_at, http_status,
+                            api_status, api_message, row_count, raw_file)
+        VALUES ('dart', ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (source, endpoint, params_json)
+            WHERE NOT (source = 'dart' AND endpoint = 'fnlttSinglAcntAll.json')
+            DO UPDATE SET
+                fetched_at  = excluded.fetched_at,
+                http_status = excluded.http_status,
+                api_status  = excluded.api_status,
+                api_message = excluded.api_message,
+                row_count   = excluded.row_count,
+                raw_file    = excluded.raw_file
+        RETURNING id
+        """
+    else:
+        # Financials: never upsert. Same params can legitimately recur (a
+        # correction) and each attempt is its own row - see layer1a.sql.
+        sql = """
+        INSERT INTO fetch (source, endpoint, params_json, fetched_at, http_status,
+                            api_status, api_message, row_count, raw_file)
+        VALUES ('dart', ?, ?, ?, ?, ?, ?, ?, ?)
+        RETURNING id
+        """
+    row = conn.execute(
+        sql,
+        (
+            endpoint,
+            params_json(params),
+            stamp,
+            http_status,
+            api_status,
+            api_message,
+            row_count,
+            raw_file,
+        ),
+    ).fetchone()
+    return int(row[0])
+
+
+# --- dart_corp (corpCode.xml): latest-per-corp_code -------------------------
+
+
+def load_corp_list(
+    conn: sqlite3.Connection,
+    entries: list[Row],
+    *,
+    as_of: date,
+    fetched_at: str | None = None,
+    http_status: int | None = None,
+    raw_file: str | None = None,
+) -> tuple[int, int]:
+    """Upsert the roster. Only writes a row whose modify_date actually changed.
+
+    Returns (fetch_id, rows_changed). ``rows_changed`` can be far smaller than
+    ``len(entries)`` - that is the point (see layer1a.sql's dart_corp note).
+    """
+    with conn:
+        fetch_id = _record_fetch(
+            conn,
+            endpoint="corpCode.xml",
+            params={"as_of": f"{as_of:%Y%m%d}"},
+            row_count=len(entries),
+            fetched_at=fetched_at,
+            http_status=http_status,
+            api_status=None,
+            api_message=None,
+            raw_file=raw_file,
+            upsert=True,
+        )
+        existing = dict(conn.execute("SELECT corp_code, modify_date FROM dart_corp"))
+        changed = [
+            (
+                fetch_id,
+                e["corp_code"],
+                e["corp_name"],
+                e["corp_eng_name"],
+                e["stock_code"],
+                e["modify_date"],
+            )
+            for e in entries
+            if existing.get(e["corp_code"]) != e["modify_date"]
+        ]
+        if changed:
+            conn.executemany(
+                """
+                INSERT INTO dart_corp (fetch_id, corp_code, corp_name, corp_eng_name,
+                                        stock_code, modify_date)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (corp_code) DO UPDATE SET
+                    fetch_id      = excluded.fetch_id,
+                    corp_name     = excluded.corp_name,
+                    corp_eng_name = excluded.corp_eng_name,
+                    stock_code    = excluded.stock_code,
+                    modify_date   = excluded.modify_date
+                """,
+                changed,
+            )
+    return fetch_id, len(changed)
+
+
+# --- dart_company (company.json): new row every fetch -----------------------
+
+
+def load_company(
+    conn: sqlite3.Connection,
+    corp_code: str,
+    row: Row,
+    *,
+    as_of: date,
+    api_status: str | None,
+    api_message: str | None,
+    fetched_at: str | None = None,
+    http_status: int | None = None,
+    raw_file: str | None = None,
+) -> int:
+    """Insert one profile snapshot. Same (corp_code, as_of) resume-skips for free."""
+    with conn:
+        fetch_id = _record_fetch(
+            conn,
+            endpoint="company.json",
+            params={"corp_code": corp_code, "as_of": f"{as_of:%Y%m%d}"},
+            row_count=1 if row else 0,
+            fetched_at=fetched_at,
+            http_status=http_status,
+            api_status=api_status,
+            api_message=api_message,
+            raw_file=raw_file,
+            upsert=True,
+        )
+        if row:
+            columns = ", ".join(COMPANY_COLUMNS)
+            placeholders = ", ".join("?" * len(COMPANY_COLUMNS))
+            update = ", ".join(f"{c} = excluded.{c}" for c in COMPANY_COLUMNS)
+            conn.execute(
+                f"""
+                INSERT INTO dart_company (fetch_id, {columns})
+                VALUES (?, {placeholders})
+                ON CONFLICT (fetch_id) DO UPDATE SET {update}
+                """,
+                (fetch_id, *(row.get(c) for c in COMPANY_COLUMNS)),
+            )
+    return fetch_id
+
+
+# --- dart_financial_row (fnlttSinglAcntAll.json): always append -------------
+
+
+def load_financials(
+    conn: sqlite3.Connection,
+    *,
+    corp_code: str,
+    bsns_year: str,
+    reprt_code: str,
+    fs_div: str,
+    rows: list[Row],
+    api_status: str | None,
+    api_message: str | None,
+    fetched_at: str | None = None,
+    http_status: int | None = None,
+    raw_file: str | None = None,
+) -> tuple[int, int]:
+    """Always insert a new fetch row - see the module docstring and layer1a.sql.
+
+    The caller (not this function) decides whether calling the API was worth
+    it at all; this just records the outcome. Returns (fetch_id, rows_written).
+    """
+    with conn:
+        fetch_id = _record_fetch(
+            conn,
+            endpoint="fnlttSinglAcntAll.json",
+            params={
+                "corp_code": corp_code,
+                "bsns_year": bsns_year,
+                "reprt_code": reprt_code,
+                "fs_div": fs_div,
+            },
+            row_count=len(rows),
+            fetched_at=fetched_at,
+            http_status=http_status,
+            api_status=api_status,
+            api_message=api_message,
+            raw_file=raw_file,
+            upsert=False,
+        )
+        if rows:
+            columns = ", ".join(FINANCIAL_COLUMNS)
+            placeholders = ", ".join("?" * len(FINANCIAL_COLUMNS))
+            conn.executemany(
+                f"""
+                INSERT INTO dart_financial_row (fetch_id, response_pos, fs_div, {columns})
+                VALUES (?, ?, ?, {placeholders})
+                """,
+                [
+                    (fetch_id, pos, fs_div, *(row.get(c) for c in FINANCIAL_COLUMNS))
+                    for pos, row in enumerate(rows)
+                ],
+            )
+    return fetch_id, len(rows)
+
+
+def known_rcept_no(
+    conn: sqlite3.Connection, corp_code: str, bsns_year: str, reprt_code: str
+) -> set[str]:
+    """rcept_no values already stored for this (corp, year, report) - the
+    application-level resume check that replaces the fetch UNIQUE constraint
+    for this one endpoint."""
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT rcept_no FROM dart_financial_row"
+            " WHERE corp_code = ? AND bsns_year = ? AND reprt_code = ? AND rcept_no IS NOT NULL",
+            (corp_code, bsns_year, reprt_code),
+        )
+    }

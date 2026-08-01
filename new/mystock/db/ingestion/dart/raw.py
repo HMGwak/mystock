@@ -1,0 +1,82 @@
+"""Raw DART response files on disk.
+
+Same layout the previous implementation used, so the files already under
+data/l1_raw/dart/ are readable without re-fetching:
+
+  dart/corplist/corpCode_<yyyymmdd>.zip
+  dart/company/<corp_code>.json.gz
+  dart/financials/<corp_code>/<bsns_year>/<reprt_code>_<fs_div>[_<rcept_no>].json.gz
+"""
+
+from __future__ import annotations
+
+import gzip
+import os
+from datetime import date
+from pathlib import Path
+
+
+def corp_list_path(dart_raw_dir: Path, as_of: date) -> Path:
+    return Path(dart_raw_dir) / "corplist" / f"corpCode_{as_of:%Y%m%d}.zip"
+
+
+def company_path(dart_raw_dir: Path, corp_code: str) -> Path:
+    return Path(dart_raw_dir) / "company" / f"{corp_code}.json.gz"
+
+
+def financials_path(
+    dart_raw_dir: Path,
+    corp_code: str,
+    bsns_year: str,
+    reprt_code: str,
+    fs_div: str,
+    rcept_no: str | None,
+) -> Path:
+    suffix = f"_{rcept_no}" if rcept_no else ""
+    name = f"{reprt_code}_{fs_div}{suffix}.json.gz"
+    return Path(dart_raw_dir) / "financials" / corp_code / bsns_year / name
+
+
+def write_bytes(path: Path, body: bytes) -> Path:
+    """Write raw bytes as-is (corpCode.xml ships already zipped)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_bytes(body)
+    os.replace(tmp, path)
+    return path
+
+
+def write_gzip(path: Path, body: bytes) -> Path:
+    """Gzip ``body`` to ``path`` atomically (temp file + rename)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_bytes(gzip.compress(body, compresslevel=9, mtime=0))
+    os.replace(tmp, path)
+    return path
+
+
+def parse_financials_path(path: Path) -> tuple[str, str, str, str, str | None]:
+    """Recover (corp_code, bsns_year, reprt_code, fs_div, rcept_no) from a path.
+
+    Path shape: .../financials/<corp_code>/<bsns_year>/<reprt_code>_<fs_div>[_<rcept_no>].json.gz
+    """
+    path = Path(path)
+    bsns_year = path.parent.name
+    corp_code = path.parent.parent.name
+    stem = path.name.removesuffix(".json.gz")
+    parts = stem.split("_")
+    reprt_code, fs_div = parts[0], parts[1]
+    rcept_no = parts[2] if len(parts) > 2 else None
+    return corp_code, bsns_year, reprt_code, fs_div, rcept_no
+
+
+def read_bytes(path: Path) -> bytes:
+    """corpCode.xml zips are stored identity (already compressed)."""
+    return Path(path).read_bytes()
+
+
+def read_gzip(path: Path) -> bytes:
+    with gzip.open(path, "rb") as handle:
+        return handle.read()

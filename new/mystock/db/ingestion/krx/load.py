@@ -22,7 +22,9 @@ COLUMNS: tuple[str, ...] = tuple(field.lower() for field in FIELDS)
 _FETCH_INSERT = """
 INSERT INTO fetch (source, endpoint, params_json, fetched_at, http_status, row_count, raw_file)
 VALUES (?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (source, endpoint, params_json) DO UPDATE SET
+ON CONFLICT (source, endpoint, params_json)
+    WHERE NOT (source = 'dart' AND endpoint = 'fnlttSinglAcntAll.json')
+    DO UPDATE SET
     fetched_at  = excluded.fetched_at,
     http_status = excluded.http_status,
     row_count   = excluded.row_count,

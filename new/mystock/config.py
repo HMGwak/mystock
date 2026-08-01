@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     layer1b_db: Path
     raw_dir: Path
     krx_raw_dir: Path
+    dart_raw_dir: Path
 
     @model_validator(mode="before")
     @classmethod
@@ -45,4 +46,5 @@ class Settings(BaseSettings):
         # Same layout as the existing tree, so the 7,730 already-downloaded
         # files are reusable without re-fetching.
         values.setdefault("krx_raw_dir", raw_dir / "market" / "krx_openapi")
+        values.setdefault("dart_raw_dir", raw_dir / "dart")
         return values
