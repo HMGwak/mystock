@@ -119,6 +119,39 @@ def load_day(
     return fetch_id, written
 
 
+def verify_day(
+    conn: sqlite3.Connection, market: Market, bas_dd: date, rows: list[Row]
+) -> list[str]:
+    """Compare the rows just fetched/read against what is now in the DB for
+    this exact market-day. Meant to run right after load_day, in the same
+    call - not as a separate offline pass over already-trusted data. Returns
+    mismatch descriptions; empty means lossless.
+    """
+    select = f"SELECT {', '.join(COLUMNS)} FROM krx_daily_quote WHERE bas_dd = ? AND mkt_nm = ?"
+    db_rows = {
+        row["isu_cd"]: row
+        for row in conn.execute(select, (f"{bas_dd:%Y%m%d}", market))
+    }
+    problems: list[str] = []
+    seen: set[str] = set()
+    for record in rows:
+        isu = record["ISU_CD"]
+        seen.add(isu)
+        db_row = db_rows.get(isu)
+        if db_row is None:
+            problems.append(f"{market} {bas_dd}: {isu} missing from db")
+            continue
+        for field, column in zip(FIELDS, COLUMNS, strict=True):
+            if record.get(field) != db_row[column]:
+                problems.append(
+                    f"{market} {bas_dd}: {isu}:{field}"
+                    f" fetched={record.get(field)!r} db={db_row[column]!r}"
+                )
+    for isu in db_rows.keys() - seen:
+        problems.append(f"{market} {bas_dd}: {isu} in db but not in this fetch")
+    return problems
+
+
 def already_loaded(conn: sqlite3.Connection) -> set[tuple[str, str]]:
     """(endpoint, params_json) pairs already in ``fetch`` - the resume cache."""
     return {

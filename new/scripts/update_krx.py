@@ -26,7 +26,7 @@ from pathlib import Path
 
 from mystock.db.ingestion.krx import raw
 from mystock.db.ingestion.krx.client import MARKETS, KrxClient
-from mystock.db.ingestion.krx.load import load_day
+from mystock.db.ingestion.krx.load import load_day, verify_day
 
 # Flip to True to let option 2 actually run. Left off on purpose - see
 # replace_range's docstring.
@@ -60,6 +60,14 @@ def _fetch_and_load_day(conn, client: KrxClient, raw_dir: Path, data_root: Path,
             http_status=response.http_status,
             raw_file=path.relative_to(data_root),
         )
+        # Verify right here, against the response we just wrote - no separate
+        # offline diff pass needed.
+        problems = verify_day(conn, market, day, response.rows)
+        if problems:
+            raise RuntimeError(
+                f"{market} {day}: DB does not match the fetch that just wrote it"
+                f" ({len(problems)} problems): {problems[:5]}"
+            )
         written += rows_written
     return written
 

@@ -2,6 +2,8 @@
 
 This is both the bulk loader and the proof that the raw files are a sufficient
 archive: the database can be deleted and reconstructed from them at any time.
+Each file is verified against what it just wrote as it goes - not as a
+separate offline pass afterward.
 
     uv run python scripts/load_krx_from_raw.py [--limit N] [--fresh]
 """
@@ -18,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mystock.config import Settings  # noqa: E402
 from mystock.db.ingestion.krx import raw  # noqa: E402
 from mystock.db.ingestion.krx.client import ENDPOINTS, params_for  # noqa: E402
-from mystock.db.ingestion.krx.load import load_day  # noqa: E402
+from mystock.db.ingestion.krx.load import load_day, verify_day  # noqa: E402
 from mystock.db.storage.connection import open_layer1a  # noqa: E402
 
 
@@ -58,6 +60,12 @@ def main() -> int:
                 rows=rows,
                 raw_file=path.relative_to(settings.data_root),
             )
+            problems = verify_day(conn, market, bas_dd, rows)  # type: ignore[arg-type]
+            if problems:
+                raise RuntimeError(
+                    f"{path.name}: DB does not match the file that just wrote it"
+                    f" ({len(problems)} problems): {problems[:5]}"
+                )
             fetches += 1
             total_rows += written
             empty += not rows
