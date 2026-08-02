@@ -177,3 +177,50 @@ CREATE TABLE IF NOT EXISTS l1b_dart_fs_cf (
     mapping_conflicts_json    TEXT,
     PRIMARY KEY (corp_code, bsns_year, reprt_code)
 ) STRICT;
+
+-- A proven fiscal-year calendar, one row per financial company-year cell.
+-- It is derived from L1a report names and validated against every filing in
+-- the cell; cells that cannot be proven are deliberately absent.  The
+-- period columns describe the actual annual fiscal span, so a fiscal-month
+-- transition year can have a period_months value other than 12.
+CREATE TABLE IF NOT EXISTS l1b_dart_fiscal_calendar (
+    corp_code         TEXT    NOT NULL,
+    bsns_year         TEXT    NOT NULL,
+    fiscal_month      INTEGER NOT NULL CHECK (fiscal_month BETWEEN 1 AND 12),
+    period_start      TEXT    NOT NULL,
+    period_end        TEXT    NOT NULL,
+    period_months     INTEGER NOT NULL,
+    source            TEXT    NOT NULL CHECK (source IN ('annual_report','carried_forward')),
+    evidence_rcept_no TEXT,
+    acc_mt_observed   INTEGER,
+    verified_filings  INTEGER NOT NULL,
+    PRIMARY KEY (corp_code, bsns_year)
+) STRICT;
+
+-- One deterministic, reviewable reason for each company-year identity that
+-- remains unresolved or has a material identity anomaly.  evidence_json
+-- preserves the observations used by the detector; unblock_criterion keeps
+-- an open item machine-actionable instead of turning it into a permanent
+-- ignore list.  Calculation eligibility is determined solely by the presence
+-- of the matching row in l1b_dart_fiscal_calendar; blocks_calculation is a
+-- convenience copy of that fact and the derive step verifies they agree.
+CREATE TABLE IF NOT EXISTS l1b_identity_quarantine (
+    corp_code             TEXT NOT NULL,
+    bsns_year             TEXT NOT NULL,
+    rcept_no              TEXT NOT NULL,
+    report_nm             TEXT,
+    reprt_code_financial  TEXT,
+    report_suffix_year    TEXT,
+    report_suffix_month   TEXT,
+    acc_mt_observed       INTEGER,
+    inferred_fiscal_month INTEGER,
+    reason_code            TEXT NOT NULL,
+    blocks_calculation     INTEGER NOT NULL CHECK (blocks_calculation IN (0, 1)),
+    evidence_json          TEXT CHECK (json_valid(evidence_json)),
+    detector_version       TEXT NOT NULL,
+    resolution_status      TEXT NOT NULL,
+    resolution_note        TEXT,
+    unblock_criterion      TEXT,
+    unblock_condition_json TEXT CHECK (json_valid(unblock_condition_json)),
+    PRIMARY KEY (corp_code, bsns_year, rcept_no)
+) STRICT;

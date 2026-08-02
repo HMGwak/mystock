@@ -198,15 +198,16 @@ CREATE TABLE l1b_dart_fiscal_calendar (
    각 공시에 resolve_identity(report_nm, fiscal_month)를 적용해
    DART가 반환한 reprt_code와 전부 일치해야 한다.
    하나라도 어긋나면 채택하지 않는다.
-   → source = annual_report (8,071셀)
+   → source = annual_report (8,070셀)
 
 3. 갭필링 (사업보고서가 아직 없는 셀)
    다음을 모두 만족할 때만 직전 확정 연도의 fiscal_month를 이월한다.
-     a. 직전 연도가 확정되어 있다
+     a. 직전 연도(`bsns_year - 1`)가 확정되어 있다. 미확정 연도를 건너뛰어 더 오래된
+        확정 연도를 사용하지 않는다
      b. 그 회사에 결산월 변경 이력이 없다
      c. dart_company.acc_mt와 일치한다
      d. 그 셀의 모든 공시를 설명한다   ← 2번과 동일한 검증
-   → source = carried_forward (2,902셀)
+   → source = carried_forward (2,900셀)
 
 4. 위 어느 것도 아니면 차단
 ```
@@ -234,14 +235,17 @@ CREATE TABLE l1b_dart_fiscal_calendar (
 
 ### 2.6 결과
 
-**커버리지 10,973 / 11,087 셀 (99.0%)**, 차단 114셀.
+**커버리지 10,970 / 11,087 셀 (98.9%)**, 차단 117셀.
 
-| 차단 사유 | 셀 |
+| 격리 원장 reason | 셀 |
 |---|---:|
-| 이전 연도 근거 없음 (신규 상장 등) | 109 |
-| 연간 근거가 셀 내 다른 공시와 모순 | 62 |
-| `acc_mt` 불일치 | 3 |
-| 결산월 변경 이력 회사의 미확정 연도 | 2 |
+| `CELL_INCONSISTENT` | 62 |
+| `NO_FISCAL_EVIDENCE` | 52 |
+| `ACC_MT_MISMATCH` | 22 |
+| `API_YEAR_MISMATCH` | 1 |
+| `FISCAL_CHANGE` | 1 |
+
+격리 원장은 138건이며, 이 중 계산 차단 117건과 비차단 경고 21건을 구분한다.
 
 ### 2.7 파싱은 한 번만, 결과는 필드로
 
@@ -523,7 +527,7 @@ required_inputs / output_unit / formula_callable
 
 ### 7.1 실패를 두 종류로 분리한다
 
-v1의 "차단 1건이라도 있으면 전체 실패"는 163+114건이 상존하므로 기본 명령이
+v1의 "차단 1건이라도 있으면 전체 실패"는 163+117건이 상존하므로 기본 명령이
 **영구히 red**가 된다 — fail-fast가 아니라 상시 경보 마비다.
 
 | 종류 | 예 | 기본 동작 |
@@ -790,10 +794,11 @@ account-map version/hash, freshness-gate version, identity detector version,
 - CLI: `mystock-l1 l1b fiscal-calendar`, `mystock-l1 l1b identity-audit`
 
 검증 (실측 기대값, 이 수치가 안 나오면 중단·보고):
-- 달력 확정 **10,973 / 11,087 셀 (99.0%)**
-  — `annual_report` 8,071 / `carried_forward` 2,902
-- 차단 114셀: 이전 연도 근거 없음 109 / 셀 내 모순 62 / `acc_mt` 불일치 3 /
-  결산월 변경 미확정 2 (합이 114를 넘는 것은 사유가 겹치기 때문 — 우선순위를 코드로 고정)
+- 달력 확정 **10,970 / 11,087 셀 (98.9%)**
+  — `annual_report` 8,070 / `carried_forward` 2,900
+- 차단 117셀, 격리 원장 138건(차단 117 / 경고 21)
+  — reason: `CELL_INCONSISTENT` 62 / `NO_FISCAL_EVIDENCE` 52 /
+  `ACC_MT_MISMATCH` 22 / `API_YEAR_MISMATCH` 1 / `FISCAL_CHANGE` 1
 - 공시 34,346건 대조 → **일치 34,144 / 오답 0 / 차단 202**
 - 만호제강·메이슨캐피탈이 `ACC_MT_MISMATCH`로 분류된다
 - 코스나인이 `API_YEAR_MISMATCH`로 분리된다

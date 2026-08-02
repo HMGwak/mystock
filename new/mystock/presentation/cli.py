@@ -50,6 +50,8 @@ from mystock.config import Settings
 from mystock.db.derive.accounts import derive_accounts
 from mystock.db.derive.corporation import derive_corporation
 from mystock.db.derive.filing import derive_filing
+from mystock.db.derive.fiscal_calendar import derive_fiscal_calendar
+from mystock.db.derive.identity_audit import derive_identity_audit
 from mystock.db.derive.price import derive_price
 from mystock.db.ingestion.dart import raw as dart_raw
 from mystock.db.ingestion.dart.backfill import BackfillResult, backfill_year, refetch_stale
@@ -586,6 +588,41 @@ def _cmd_l1b_build(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_l1b_fiscal_calendar(_args: argparse.Namespace) -> int:
+    settings = Settings()
+    conn = open_layer1b(settings.layer1b_db)
+    try:
+        result = derive_fiscal_calendar(conn, settings.layer1a_db)
+    finally:
+        conn.close()
+    print(f"fiscal calendar: {result.confirmed:,}/{result.target_cells:,} cells confirmed")
+    print(f"  annual_report   : {result.annual_report:,}")
+    print(f"  carried_forward : {result.carried_forward:,}")
+    print(f"  blocked         : {result.blocked:,}")
+    return 0
+
+
+def _cmd_l1b_identity_audit(_args: argparse.Namespace) -> int:
+    settings = Settings()
+    conn = open_layer1b(settings.layer1b_db)
+    try:
+        result = derive_identity_audit(conn, settings.layer1a_db)
+    finally:
+        conn.close()
+    print(
+        f"identity audit: {result.quarantined_cells:,}/{result.target_cells:,} cells recorded"
+    )
+    print(
+        "  calculation eligibility: l1b_dart_fiscal_calendar row exists; "
+        "blocks_calculation is a checked convenience copy"
+    )
+    print(f"  차단: {result.blocked_cells:,} / 경고: {result.warning_cells:,}")
+    print("  by reason:")
+    for reason, count in result.by_reason.items():
+        print(f"    {reason:<20} {count:,}")
+    return 0
+
+
 def _cmd_status(_args: argparse.Namespace) -> int:
     settings = Settings()
     conn = open_layer1a(settings.layer1a_db)
@@ -708,6 +745,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--only", default=None, help=f"콤마로 구분된 단계만 실행 ({','.join(_L1B_STEPS)})"
     )
     l1b_build.set_defaults(func=_cmd_l1b_build)
+
+    l1b_sub.add_parser(
+        "fiscal-calendar", help="L1a의 재무 셀에서 검증된 결산월 달력 구축 (API 호출 없음)"
+    ).set_defaults(func=_cmd_l1b_fiscal_calendar)
+    l1b_sub.add_parser(
+        "identity-audit", help="L1a 공시 정체성 감사와 quarantine 원장 구축 (API 호출 없음)"
+    ).set_defaults(func=_cmd_l1b_identity_audit)
 
     status = sub.add_parser("status", help="layer1a.db 현황")
     status.set_defaults(func=_cmd_status)

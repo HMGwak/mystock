@@ -59,3 +59,23 @@ def period_start(end: date, months: int | None) -> date | None:
     year, month0 = divmod(zero_based, 12)
     return date(year, month0 + 1, 1)
 
+
+def annual_period_months(previous_end: date | None, end: date) -> int:
+    """Return the month length of an annual period from two fiscal ends.
+
+    A missing predecessor means the normal twelve-month duration.  When both
+    ends are known, the calendar-month distance preserves short or long
+    transition years caused by a fiscal-year-end change.  The caller is
+    responsible for passing a *consecutive* prior fiscal year; a missing
+    intermediate year must not be treated as a long accounting period.
+    """
+    if previous_end is None:
+        return 12
+    if end <= previous_end:
+        raise ValueError(
+            f"annual period end must follow its predecessor: {previous_end!r}, {end!r}"
+        )
+    months = (end.year - previous_end.year) * 12 + end.month - previous_end.month
+    if months <= 0:
+        raise ValueError(f"annual period has no positive month length: {previous_end!r}, {end!r}")
+    return months

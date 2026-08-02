@@ -31,6 +31,15 @@ class ReportIdentity:
 
 
 @dataclass(frozen=True)
+class ReportSuffix:
+    """The kind and calendar suffix parsed from one periodic report name."""
+
+    report_kind: str
+    suffix_year: str
+    suffix_month: str
+
+
+@dataclass(frozen=True)
 class IdentityConflict:
     """A report identity that cannot be proven from its name and fiscal month."""
 
@@ -55,6 +64,16 @@ def correction_kind(report_nm: str) -> str | None:
     """Return the first recognized amendment prefix, if present."""
     match = _AMENDMENT_PREFIX_RE.match(report_nm.strip())
     return match.group(1) if match is not None else None
+
+
+def parse_report_suffix(report_nm: str) -> ReportSuffix | None:
+    """Parse a normalized periodic-report suffix without inferring its code."""
+    canonical, _ = normalize_report_name(report_nm)
+    match = _PERIODIC_REPORT_RE.fullmatch(canonical)
+    if match is None:
+        return None
+    report_kind, suffix_year, suffix_month = match.groups()
+    return ReportSuffix(report_kind, suffix_year, suffix_month)
 
 
 def _conflict(reason_code: str, detail: str) -> IdentityConflict:
@@ -84,15 +103,16 @@ def resolve_identity(
             f"fiscal_month must be an integer in 1..12: {fiscal_month!r}",
         )
 
-    canonical, _ = normalize_report_name(report_nm)
-    match = _PERIODIC_REPORT_RE.fullmatch(canonical)
-    if match is None:
+    parsed = parse_report_suffix(report_nm)
+    if parsed is None:
         return _conflict(
             UNMAPPED_SUFFIX,
             f"report name does not match a periodic report suffix: {report_nm!r}",
         )
 
-    report_kind, suffix_year, suffix_month = match.groups()
+    report_kind = parsed.report_kind
+    suffix_year = parsed.suffix_year
+    suffix_month = parsed.suffix_month
     suffix_value = int(suffix_month)
     if report_kind == "사업보고서":
         reprt_code = "11011"
