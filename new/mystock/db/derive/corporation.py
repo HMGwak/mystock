@@ -1,4 +1,4 @@
-"""l1b_dart_corp <- layer1a's dart_corp + dart_company.
+"""corp <- layer1a's dart_corp + dart_company.
 
 Keeps only companies whose (trimmed) stock_code is on the KRX board as of
 the most recent trading day in layer1a - that is "listed, common stock" for
@@ -42,16 +42,16 @@ WHERE trim(dc.stock_code) <> ''
 """
 
 _DELETE_STALE_SQL = f"""
-DELETE FROM l1b_dart_corp
+DELETE FROM corp
 WHERE NOT EXISTS (
     SELECT 1
     FROM ({_CURRENT_ROSTER_SQL}) AS current_roster
-    WHERE current_roster.corp_code = l1b_dart_corp.corp_code
+    WHERE current_roster.corp_code = corp.corp_code
 )
 """
 
 _UPSERT_SQL = f"""
-INSERT INTO l1b_dart_corp (
+INSERT INTO corp (
     corp_code, stock_code, corp_name, corp_cls, fiscal_month, induty_code
 )
 {_CURRENT_ROSTER_SQL}

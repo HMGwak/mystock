@@ -1,1 +1,1 @@
-"""Pure formula functions for the L2a probe."""
+"""Pure formula functions for Layer 2a indicators."""

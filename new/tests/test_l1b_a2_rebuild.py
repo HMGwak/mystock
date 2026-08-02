@@ -100,12 +100,12 @@ def _build(l1b, l1a_path: Path) -> dict[str, list[tuple]]:
     derive_accounts(l1b, l1a_path)
     derive_market_cap(l1b, l1a_path)
     tables = (
-        "l1b_dart_fiscal_calendar",
-        "l1b_dart_filing",
-        "l1b_dart_financial_provenance",
-        "l1b_dart_fs_is",
-        "l1b_krx_market_cap_daily",
-        "l1b_dart_financial_quarantine",
+        "fiscal_period",
+        "filing",
+        "financial_provenance",
+        "fs_is",
+        "market_cap_daily",
+        "financial_quarantine",
     )
     return {
         table: [tuple(row) for row in l1b.execute(f"SELECT * FROM {table} ORDER BY 1, 2, 3")]

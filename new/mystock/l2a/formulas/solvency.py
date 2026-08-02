@@ -1,27 +1,13 @@
-"""Pure solvency formula functions used by the B-stage probe."""
+"""Pure solvency formulas over explicit typed quantities."""
 
 from __future__ import annotations
 
-from decimal import Decimal
-from typing import Literal
-
-from mystock.domain.amounts import parse_amount
-
-type FormulaStatus = Literal["ok", "missing", "not_applicable", "invalid_input"]
-type FormulaOutcome = tuple[Decimal | None, FormulaStatus, str | None]
+from mystock.domain.amounts import Quantity
+from mystock.l2a.formulas._core import FormulaResult, percentage_ratio
 
 
 def calculate_debt_to_equity_ratio(
-    *, total_liabilities: int | str | Decimal, total_equity: int | str | Decimal
-) -> FormulaOutcome:
-    """Return liabilities divided by equity from explicit, already-eligible inputs."""
-    try:
-        liabilities = parse_amount(total_liabilities)
-        equity = parse_amount(total_equity)
-    except ValueError:
-        return None, "invalid_input", "invalid_amount"
-    if equity == 0:
-        return None, "missing", "zero_denominator"
-    if equity < 0:
-        return None, "invalid_input", "negative_denominator"
-    return liabilities / equity, "ok", None
+    *, total_liabilities: Quantity, total_equity: Quantity
+) -> FormulaResult:
+    """Return display-scale liabilities divided by ending equity."""
+    return percentage_ratio(numerator=total_liabilities, denominator=total_equity)

@@ -36,7 +36,7 @@ def _quote(code: str, cap: str, *, day: str = "20260731") -> dict[str, str]:
 def _open(tmp_path: Path):
     l1a = open_layer1a(tmp_path / "a.db")
     l1b = open_layer1b(tmp_path / "b.db")
-    l1b.execute("INSERT INTO l1b_dart_corp VALUES ('c1', '005930', 'X', 'Y', 12, '010')")
+    l1b.execute("INSERT INTO corp VALUES ('c1', '005930', 'X', 'Y', 12, '010')")
     return l1a, l1b
 
 
@@ -60,7 +60,7 @@ def test_total_market_cap_sums_zero_one_and_multiple_preferred_issues(tmp_path: 
         row = l1b.execute(
             "SELECT common_market_cap, preferred_market_cap, total_market_cap, "
             "preferred_issue_count "
-            "FROM l1b_krx_market_cap_daily"
+            "FROM market_cap_daily"
         ).fetchone()
         assert tuple(row) == (100, 11, 111, 2)
     finally:
@@ -81,7 +81,7 @@ def test_missing_preferred_quote_propagates_null_total(tmp_path: Path) -> None:
         derive_market_cap(l1b, tmp_path / "a.db")
         rows = l1b.execute(
             "SELECT trade_date, preferred_market_cap, total_market_cap "
-            "FROM l1b_krx_market_cap_daily ORDER BY trade_date"
+            "FROM market_cap_daily ORDER BY trade_date"
         ).fetchall()
         assert [tuple(row) for row in rows] == [
             ("2026-07-31", 10, 110),
@@ -100,7 +100,7 @@ def test_no_preferred_issue_keeps_common_market_cap_as_total(tmp_path: Path) -> 
         assert derive_market_cap(l1b, tmp_path / "a.db") == 1
         row = l1b.execute(
             "SELECT preferred_market_cap, total_market_cap, preferred_issue_count "
-            "FROM l1b_krx_market_cap_daily"
+            "FROM market_cap_daily"
         ).fetchone()
         assert tuple(row) == (0, 100, 0)
     finally:
@@ -121,7 +121,7 @@ def test_latest_day_contract_ignores_historical_delisted_orphan(tmp_path: Path) 
 
         assert derive_market_cap(l1b, tmp_path / "a.db") == 2
         rows = l1b.execute(
-            "SELECT trade_date, total_market_cap FROM l1b_krx_market_cap_daily ORDER BY trade_date"
+            "SELECT trade_date, total_market_cap FROM market_cap_daily ORDER BY trade_date"
         ).fetchall()
         assert [tuple(row) for row in rows] == [
             ("2026-07-30", 90),
@@ -138,10 +138,10 @@ def test_stock_code_link_contract_fails_closed(tmp_path: Path, kind: str) -> Non
     try:
         rows = [_quote("005930", "100")]
         if kind == "bad_common":
-            l1b.execute("UPDATE l1b_dart_corp SET stock_code = '005931'")
+            l1b.execute("UPDATE corp SET stock_code = '005931'")
             rows = [_quote("005931", "100")]
         elif kind == "duplicate_prefix":
-            l1b.execute("INSERT INTO l1b_dart_corp VALUES ('c2', '005931', 'Y', 'Y', 12, '010')")
+            l1b.execute("INSERT INTO corp VALUES ('c2', '005931', 'Y', 'Y', 12, '010')")
             rows.append(_quote("005931", "1"))
         else:
             rows.append(_quote("123456", "1"))

@@ -67,10 +67,11 @@ def _open(tmp_path: Path):
     l1a = open_layer1a(tmp_path / "a.db")
     l1b = open_layer1b(tmp_path / "b.db")
     load_company(l1a, "c1", _company(), as_of=date(2026, 1, 1), api_status="000", api_message="ok")
+    l1b.execute("INSERT INTO corp VALUES ('c1','000001','X','Y',12,'010')")
     l1b.execute(
-        """INSERT INTO l1b_dart_fiscal_calendar
-           VALUES ('c1', '2025', 12, '2025-01-01', '2025-12-31', 12,
-                   'annual_report', 'r1', 12, 1)"""
+        """INSERT INTO fiscal_period VALUES
+           ('c1', '2025-12-31', '11011', '2025', '2025-01-01', 12,
+            2025, 4, '2025-12-31', 0, 'resolved', 'annual_report', '{}')"""
     )
     return l1a, l1b
 
@@ -142,7 +143,7 @@ def test_later_filing_correction_does_not_displace_unchanged_financial_payload(
         _load(l1a, [_row("BS", "ifrs-full_Assets", "10", "r1")])
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 1
-        assert l1b.execute("SELECT source_rcept_no FROM l1b_dart_fs_bs").fetchone()[0] == "r1"
+        assert l1b.execute("SELECT source_rcept_no FROM fs_bs").fetchone()[0] == "r1"
         assert derive_filing(l1b, tmp_path / "a.db") == 2
     finally:
         l1a.close()
@@ -160,10 +161,10 @@ def test_newer_payload_receipt_and_same_timestamp_tie_break_by_fetch_id(tmp_path
         )
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 1
-        row = l1b.execute("SELECT total_assets, source_rcept_no FROM l1b_dart_fs_bs").fetchone()
+        row = l1b.execute("SELECT total_assets, source_rcept_no FROM fs_bs").fetchone()
         assert tuple(row) == (20, "new")
         provenance = l1b.execute(
-            "SELECT raw_file, payload_rcept_no FROM l1b_dart_financial_provenance"
+            "SELECT raw_file, payload_rcept_no FROM financial_provenance"
         ).fetchone()
         assert tuple(provenance) == ("raw/new.json.gz", "new")
     finally:
@@ -227,7 +228,7 @@ def test_identical_live_payload_is_a_later_fetch_attempt_and_wins_provenance(
         )
         assert derive_accounts(l1b, tmp_path / "a.db") == 1
         assert (
-            l1b.execute("SELECT fetch_id FROM l1b_dart_financial_provenance").fetchone()[0]
+            l1b.execute("SELECT fetch_id FROM financial_provenance").fetchone()[0]
             == second_id
         )
     finally:
@@ -267,11 +268,11 @@ def test_same_receipt_different_payload_is_preserved_and_quarantined(tmp_path: P
         l1a.commit()
 
         assert derive_accounts(l1b, tmp_path / "a.db") == 0
-        assert l1b.execute("SELECT COUNT(*) FROM l1b_dart_fs_bs").fetchone()[0] == 0
-        assert l1b.execute("SELECT COUNT(*) FROM l1b_dart_financial_provenance").fetchone()[0] == 0
+        assert l1b.execute("SELECT COUNT(*) FROM fs_bs").fetchone()[0] == 0
+        assert l1b.execute("SELECT COUNT(*) FROM financial_provenance").fetchone()[0] == 0
         blocked = l1b.execute(
             "SELECT fetch_id, reason_code, evidence_json "
-            "FROM l1b_dart_financial_quarantine ORDER BY fetch_id"
+            "FROM financial_quarantine ORDER BY fetch_id"
         ).fetchall()
         assert len(blocked) == 2
         assert {row["reason_code"] for row in blocked} == {"SAME_RECEIPT_PAYLOAD_CONFLICT"}
@@ -299,7 +300,7 @@ def test_failed_later_attempt_does_not_displace_latest_success(tmp_path: Path) -
         )
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 1
-        assert l1b.execute("SELECT source_rcept_no FROM l1b_dart_fs_bs").fetchone()[0] == "good"
+        assert l1b.execute("SELECT source_rcept_no FROM fs_bs").fetchone()[0] == "good"
     finally:
         l1a.close()
         l1b.close()
@@ -318,7 +319,7 @@ def test_key_without_any_successful_payload_is_quarantined(tmp_path: Path) -> No
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 0
         assert (
-            l1b.execute("SELECT reason_code FROM l1b_dart_financial_quarantine").fetchone()[0]
+            l1b.execute("SELECT reason_code FROM financial_quarantine").fetchone()[0]
             == "NO_SUCCESSFUL_PAYLOAD"
         )
     finally:
@@ -334,7 +335,7 @@ def test_latest_success_zero_row_payload_blocks_without_fallback(tmp_path: Path)
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 0
         assert (
-            l1b.execute("SELECT reason_code FROM l1b_dart_financial_quarantine").fetchone()[0]
+            l1b.execute("SELECT reason_code FROM financial_quarantine").fetchone()[0]
             == "EMPTY_SUCCESS_PAYLOAD"
         )
     finally:
@@ -358,7 +359,7 @@ def test_latest_success_missing_raw_provenance_blocks_without_fallback(
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 0
         assert (
-            l1b.execute("SELECT reason_code FROM l1b_dart_financial_quarantine").fetchone()[0]
+            l1b.execute("SELECT reason_code FROM financial_quarantine").fetchone()[0]
             == "RAW_PROVENANCE_MISSING"
         )
     finally:
@@ -380,7 +381,7 @@ def test_latest_success_row_count_mismatch_blocks_without_fallback(tmp_path: Pat
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 0
         assert (
-            l1b.execute("SELECT reason_code FROM l1b_dart_financial_quarantine").fetchone()[0]
+            l1b.execute("SELECT reason_code FROM financial_quarantine").fetchone()[0]
             == "INCOMPLETE_PAYLOAD"
         )
     finally:
@@ -402,7 +403,7 @@ def test_intra_statement_mixed_receipts_are_quarantined(tmp_path: Path) -> None:
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 0
         assert (
-            l1b.execute("SELECT reason_code FROM l1b_dart_financial_quarantine").fetchone()[0]
+            l1b.execute("SELECT reason_code FROM financial_quarantine").fetchone()[0]
             == "MIXED_PAYLOAD_RECEIPTS"
         )
     finally:
@@ -425,7 +426,7 @@ def test_cross_statement_receipt_mismatch_is_quarantined(tmp_path: Path) -> None
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 0
         blocked = l1b.execute(
-            "SELECT reason_code, evidence_json FROM l1b_dart_financial_quarantine"
+            "SELECT reason_code, evidence_json FROM financial_quarantine"
         ).fetchone()
         assert blocked["reason_code"] == "CROSS_STATEMENT_RECEIPT_MISMATCH"
         assert json.loads(blocked["evidence_json"])["statement_receipts"] == {
@@ -464,7 +465,7 @@ def test_cfs_wins_as_a_report_and_parent_income_contract_is_exact(tmp_path: Path
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 3
         row = l1b.execute(
-            "SELECT fs_div, net_income, net_income_parent, source_rcept_no FROM l1b_dart_fs_is"
+            "SELECT fs_div, net_income, net_income_parent, source_rcept_no FROM fs_is"
         ).fetchone()
         assert tuple(row) == ("CFS", 30, 20, "cfs")
     finally:
@@ -501,7 +502,7 @@ def test_ofs_parent_income_uses_profit_loss_and_filing_uses_calendar(tmp_path: P
         _load(l1a, [_row("IS", "ifrs-full_ProfitLoss", "40", "ofs")], raw_file="raw/ofs.json.gz")
         l1a.commit()
         assert derive_accounts(l1b, tmp_path / "a.db") == 1
-        assert l1b.execute("SELECT net_income_parent FROM l1b_dart_fs_is").fetchone()[0] == 40
+        assert l1b.execute("SELECT net_income_parent FROM fs_is").fetchone()[0] == 40
         assert derive_filing(l1b, tmp_path / "a.db") == 1
     finally:
         l1a.close()

@@ -17,22 +17,31 @@ FORBIDDEN_MODULES = {
 }
 
 
-def _is_forbidden_module(module: str) -> bool:
+def _is_forbidden_module(module: str, *, formula_module: bool) -> bool:
     top_level = module.split(".", 1)[0]
-    return top_level in FORBIDDEN_MODULES or module.startswith(("mystock.db", "mystock.l2a"))
+    if top_level in FORBIDDEN_MODULES or module.startswith("mystock.db"):
+        return True
+    return module.startswith("mystock.l2a") and not (
+        formula_module and module.startswith("mystock.l2a.formulas")
+    )
 
 
-def _find_violations(tree: ast.AST, filename: str = "<source>") -> list[str]:
+def _find_violations(
+    tree: ast.AST,
+    filename: str = "<source>",
+    *,
+    formula_module: bool = False,
+) -> list[str]:
     violations: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if _is_forbidden_module(alias.name):
+                if _is_forbidden_module(alias.name, formula_module=formula_module):
                     violations.append(f"{filename}:{node.lineno}: import {alias.name}")
         elif isinstance(node, ast.ImportFrom):
             if node.level > 0:
                 violations.append(f"{filename}:{node.lineno}: relative import")
-            elif _is_forbidden_module(node.module or ""):
+            elif _is_forbidden_module(node.module or "", formula_module=formula_module):
                 violations.append(f"{filename}:{node.lineno}: from {node.module} import ...")
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id == "open":
@@ -58,7 +67,7 @@ def test_l2a_formula_modules_are_pure() -> None:
     violations: list[str] = []
     for path in sorted(FORMULA_ROOT.glob("*.py")):
         tree = ast.parse(path.read_text(), filename=str(path))
-        violations.extend(_find_violations(tree, path.name))
+        violations.extend(_find_violations(tree, path.name, formula_module=True))
     assert violations == []
 
 

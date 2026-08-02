@@ -22,7 +22,7 @@ def test_l1b_build_rolls_back_earlier_steps_when_a_later_step_fails(
 
     def first_step(conn, _path, *, commit: bool) -> int:
         assert commit is False
-        conn.execute("INSERT INTO meta_l1b (key, value) VALUES ('first_step', 'written')")
+        conn.execute("INSERT INTO meta (key, value) VALUES ('first_step', 'written')")
         return 1
 
     def failing_step(_conn, _path, *, commit: bool) -> int:
@@ -38,7 +38,7 @@ def test_l1b_build_rolls_back_earlier_steps_when_a_later_step_fails(
     conn = open_layer1b(l1b_path)
     try:
         assert (
-            conn.execute("SELECT value FROM meta_l1b WHERE key = 'first_step'").fetchone() is None
+            conn.execute("SELECT value FROM meta WHERE key = 'first_step'").fetchone() is None
         )
     finally:
         conn.close()

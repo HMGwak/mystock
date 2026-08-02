@@ -27,12 +27,16 @@ class Settings(BaseSettings):
     dart_api_key_2: SecretStr | None = None  # fallback once dart_api_key hits its daily quota
 
     data_root: Path = DEFAULT_DATA_ROOT
-    layer1a_db: Path
-    layer1b_db: Path
-    layer2a_db: Path
-    raw_dir: Path
-    krx_raw_dir: Path
-    dart_raw_dir: Path
+    layer1a_db: Path = DEFAULT_DATA_ROOT / "db" / "layer1a.db"
+    layer1b_db: Path = DEFAULT_DATA_ROOT / "db" / "layer1b.db"
+    layer2a_db: Path = DEFAULT_DATA_ROOT / "db" / "layer2a.db"
+    layer1b_next_db: Path = DEFAULT_DATA_ROOT / "db" / "layer1b.next.db"
+    layer2a_next_db: Path = DEFAULT_DATA_ROOT / "db" / "layer2a.next.db"
+    logs_dir: Path = DEFAULT_DATA_ROOT / "logs"
+    legacy_dir: Path = DEFAULT_DATA_ROOT / "legacy"
+    raw_dir: Path = DEFAULT_DATA_ROOT / "l1_raw"
+    krx_raw_dir: Path = DEFAULT_DATA_ROOT / "l1_raw" / "market" / "krx_openapi"
+    dart_raw_dir: Path = DEFAULT_DATA_ROOT / "l1_raw" / "dart"
 
     @model_validator(mode="before")
     @classmethod
@@ -44,6 +48,10 @@ class Settings(BaseSettings):
         values.setdefault("layer1a_db", data_root / "db" / "layer1a.db")
         values.setdefault("layer1b_db", data_root / "db" / "layer1b.db")
         values.setdefault("layer2a_db", data_root / "db" / "layer2a.db")
+        values.setdefault("layer1b_next_db", data_root / "db" / "layer1b.next.db")
+        values.setdefault("layer2a_next_db", data_root / "db" / "layer2a.next.db")
+        values.setdefault("logs_dir", data_root / "logs")
+        values.setdefault("legacy_dir", data_root / "legacy")
         raw_dir = Path(values.get("raw_dir") or data_root / "l1_raw")
         values.setdefault("raw_dir", raw_dir)
         # Same layout as the existing tree, so the 7,730 already-downloaded

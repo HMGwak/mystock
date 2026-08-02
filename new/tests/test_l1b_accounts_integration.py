@@ -61,11 +61,11 @@ def _setup(tmp_path: Path):
     l1a = open_layer1a(tmp_path / "a.db")
     l1b = open_layer1b(tmp_path / "b.db")
     load_company(l1a, "c1", _company(), as_of=date(2026, 1, 1), api_status="000", api_message="ok")
-    l1b.execute("INSERT INTO l1b_dart_corp VALUES ('c1','000001','X','Y',12,'010')")
+    l1b.execute("INSERT INTO corp VALUES ('c1','000001','X','Y',12,'010')")
     l1b.execute(
-        """INSERT INTO l1b_dart_fiscal_calendar
-           VALUES ('c1', '2025', 12, '2025-01-01', '2025-12-31', 12,
-                   'annual_report', 'r1', 12, 1)"""
+        """INSERT INTO fiscal_period VALUES
+           ('c1', '2025-12-31', '11011', '2025', '2025-01-01', 12,
+            2025, 4, '2025-12-31', 0, 'resolved', 'annual_report', '{}')"""
     )
     return l1a, l1b
 
@@ -136,19 +136,19 @@ def test_accounts_cfs_choice_priority_metadata_and_idempotency(tmp_path: Path) -
     )
     l1a.commit()
     assert derive_accounts(l1b, tmp_path / "a.db") == 3
-    assert l1b.execute("SELECT total_assets FROM l1b_dart_fs_bs").fetchone()[0] == 100
+    assert l1b.execute("SELECT total_assets FROM fs_bs").fetchone()[0] == 100
     assert derive_filing(l1b, tmp_path / "a.db") == 2
     assert derive_accounts(l1b, tmp_path / "a.db") == 3
-    assert l1b.execute("SELECT total_assets FROM l1b_dart_fs_bs").fetchone()[0] == 100
-    assert l1b.execute("SELECT trade_receivables FROM l1b_dart_fs_bs").fetchone()[0] == 11
-    assert l1b.execute("SELECT revenue FROM l1b_dart_fs_is").fetchone()[0] == 200
+    assert l1b.execute("SELECT total_assets FROM fs_bs").fetchone()[0] == 100
+    assert l1b.execute("SELECT trade_receivables FROM fs_bs").fetchone()[0] == 11
+    assert l1b.execute("SELECT revenue FROM fs_is").fetchone()[0] == 200
     provenance = l1b.execute(
-        "SELECT fetch_id, raw_file, payload_rcept_no, api_status FROM l1b_dart_financial_provenance"
+        "SELECT fetch_id, raw_file, payload_rcept_no, api_status FROM financial_provenance"
     ).fetchone()
     assert tuple(provenance[1:]) == ("raw/cfs-r1.json.gz", "r1", "000")
     assert derive_accounts(l1b, tmp_path / "a.db") == 3
     assert (
-        l1b.execute("SELECT value FROM meta_l1b WHERE key='account_map_version'").fetchone()[0]
+        l1b.execute("SELECT value FROM meta WHERE key='account_map_version'").fetchone()[0]
         == "2"
     )
     l1a.close()
@@ -190,12 +190,12 @@ def test_missing_source_receipt_is_quarantined_and_calendar_is_required(tmp_path
     l1a.commit()
     assert derive_accounts(l1b, tmp_path / "a.db") == 0
     assert (
-        l1b.execute("SELECT reason_code FROM l1b_dart_financial_quarantine").fetchone()[0]
+        l1b.execute("SELECT reason_code FROM financial_quarantine").fetchone()[0]
         == "INCOMPLETE_PAYLOAD"
     )
     l1a.execute("UPDATE dart_financial_row SET rcept_no='r1'")
     l1a.commit()
-    l1b.execute("DELETE FROM l1b_dart_fiscal_calendar")
+    l1b.execute("DELETE FROM fiscal_period")
     assert derive_accounts(l1b, tmp_path / "a.db") == 0
     l1a.close()
     l1b.close()
@@ -220,7 +220,7 @@ def test_conflicting_source_receipts_are_quarantined(tmp_path: Path) -> None:
     l1a.commit()
     assert derive_accounts(l1b, tmp_path / "a.db") == 0
     assert (
-        l1b.execute("SELECT reason_code FROM l1b_dart_financial_quarantine").fetchone()[0]
+        l1b.execute("SELECT reason_code FROM financial_quarantine").fetchone()[0]
         == "MIXED_PAYLOAD_RECEIPTS"
     )
     l1a.close()
@@ -264,6 +264,69 @@ def test_ofs_is_used_only_when_cfs_is_absent(tmp_path: Path) -> None:
     )
     l1a.commit()
     assert derive_accounts(l1b, tmp_path / "a.db") == 1
-    assert l1b.execute("SELECT total_assets FROM l1b_dart_fs_bs").fetchone()[0] == 77
+    assert l1b.execute("SELECT total_assets FROM fs_bs").fetchone()[0] == 77
+    l1a.close()
+    l1b.close()
+
+
+def test_report_grain_temporal_semantics_and_missing_period_quarantine(tmp_path: Path) -> None:
+    l1a, l1b = _setup(tmp_path)
+    l1b.execute(
+        """INSERT INTO fiscal_period VALUES
+           ('c1', '2025-09-30', '11014', '2025', '2025-01-01', 9,
+            2025, 3, '2025-12-31', 0, 'resolved', 'annual_report', '{}')"""
+    )
+    quarter_rows = [
+        {**_row("BS", "ifrs-full_Assets", "100", "q3"), "reprt_code": "11014"},
+        {**_row("IS", "ifrs-full_Revenue", "30", "q3"), "reprt_code": "11014"},
+        {
+            **_row("CF", "ifrs-full_CashFlowsFromUsedInOperatingActivities", "9", "q3"),
+            "reprt_code": "11014",
+        },
+    ]
+    load_financials(
+        l1a,
+        corp_code="c1",
+        bsns_year="2025",
+        reprt_code="11014",
+        fs_div="CFS",
+        rows=quarter_rows,
+        api_status="000",
+        api_message="ok",
+        raw_file="raw/q3.json.gz",
+    )
+    malformed = {**_row("BS", "ifrs-full_Assets", "1", "bad"), "bsns_year": "2024"}
+    load_financials(
+        l1a,
+        corp_code="c1",
+        bsns_year="2024",
+        reprt_code="11011",
+        fs_div="OFS",
+        rows=[malformed],
+        api_status="000",
+        api_message="ok",
+        raw_file="raw/missing-period.json.gz",
+    )
+    l1a.commit()
+
+    assert derive_accounts(l1b, tmp_path / "a.db") == 3
+    assert tuple(l1b.execute("SELECT period_end FROM fs_bs").fetchone()) == ("2025-09-30",)
+    assert tuple(
+        l1b.execute("SELECT period_start, period_months FROM fs_is").fetchone()
+    ) == ("2025-07-01", 3)
+    assert tuple(
+        l1b.execute("SELECT period_start, period_months FROM fs_cf").fetchone()
+    ) == ("2025-01-01", 9)
+    assert tuple(
+        l1b.execute(
+            "SELECT period_end, reprt_code, fs_div FROM financial_provenance"
+        ).fetchone()
+    ) == ("2025-09-30", "11014", "CFS")
+    assert tuple(
+        l1b.execute(
+            "SELECT period_end, reason_code FROM financial_quarantine "
+            "WHERE dart_bsns_year='2024'"
+        ).fetchone()
+    ) == (None, "FISCAL_PERIOD_NOT_FOUND")
     l1a.close()
     l1b.close()

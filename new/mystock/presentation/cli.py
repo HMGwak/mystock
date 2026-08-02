@@ -1,14 +1,16 @@
-"""Layer 1 CLI.
+"""mystock data-pipeline CLI.
 
-    mystock-l1 krx update                                  live fetch, last loaded day -> today
-    mystock-l1 krx replace --from D --to D                 live re-fetch a window (disabled)
-    mystock-l1 dart reload                                  rebuild L1a from raw files
-    mystock-l1 dart backfill --year Y [--max-calls N]       live financials backfill
-    mystock-l1 dart filings --from D --to D [--max-calls N] live filing-list collection
-    mystock-l1 dart filings-update [--max-calls N]          watermark (MAX(rcept_dt)) -> today
-    mystock-l1 dart reconcile --year Y [--strict]         diagnose filing/financial coverage
-    mystock-l1 l1b build [--only price,corp,filing,accounts] rebuild layer1b.db from layer1a.db
-    mystock-l1 status                                       what is in layer1a.db
+    mystock krx update                                  live fetch, last loaded day -> today
+    mystock krx replace --from D --to D                 live re-fetch a window (disabled)
+    mystock dart reload                                 rebuild L1a from raw files
+    mystock dart backfill --year Y [--max-calls N]      live financials backfill
+    mystock dart filings --from D --to D [--max-calls N] live filing-list collection
+    mystock dart filings-update [--max-calls N]         watermark (MAX(rcept_dt)) -> today
+    mystock dart reconcile --year Y [--strict]          diagnose filing/financial coverage
+    mystock l1b build                                   derive prefix-free L1b from L1a
+    mystock l2a run                                     reconcile the active current snapshot
+    mystock l2a build-candidate                         create layer2a.next.db once
+    mystock status                                      inspect layer1a.db
 
 ``krx update`` fetches straight into the DB - no raw file is written, and each
 market-day is verified against the DB right after it is written (see
@@ -40,7 +42,9 @@ findings rather than on a newer filing receipt.
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -80,6 +84,14 @@ from mystock.db.ingestion.dart.reconcile import (
 from mystock.db.ingestion.krx.client import MARKETS, KrxAuthError, KrxClient, KrxError
 from mystock.db.ingestion.krx.load import load_day, verify_day
 from mystock.db.storage.connection import assert_layer1b_a2_schema, open_layer1a, open_layer1b
+from mystock.l2a.publisher import ReconcileResult
+from mystock.l2a.reports import (
+    iso_timestamp,
+    reserve_report,
+    safe_error_message,
+    utcnow,
+)
+from mystock.l2a.runner import build_layer2a_candidate, run_layer2a
 
 KST = ZoneInfo("Asia/Seoul")
 
@@ -616,7 +628,7 @@ def _cmd_l1b_fiscal_calendar(_args: argparse.Namespace) -> int:
     print(f"fiscal calendar: {result.confirmed:,}/{result.target_cells:,} cells confirmed")
     print(f"  annual_report   : {result.annual_report:,}")
     print(f"  carried_forward : {result.carried_forward:,}")
-    print(f"  blocked         : {result.blocked:,}")
+    print(f"  unresolved      : {result.unresolved:,}")
     return 0
 
 
@@ -629,8 +641,8 @@ def _cmd_l1b_identity_audit(_args: argparse.Namespace) -> int:
         conn.close()
     print(f"identity audit: {result.quarantined_cells:,}/{result.target_cells:,} cells recorded")
     print(
-        "  calculation eligibility: l1b_dart_fiscal_calendar row exists; "
-        "blocks_calculation is a checked convenience copy"
+        "  calculation eligibility: fiscal_period identity_status is resolved; "
+        "quarantine flags remain diagnostic evidence"
     )
     print(f"  차단: {result.blocked_cells:,} / 경고: {result.warning_cells:,}")
     print("  by reason:")
@@ -673,8 +685,87 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _problem(error: Exception) -> dict[str, str]:
+    error_code = getattr(error, "code", None)
+    if error_code is not None:
+        code = str(error_code)
+    elif isinstance(error, sqlite3.Error):
+        code = "sqlite_error"
+    else:
+        code = "unexpected_error"
+    problem = {"code": code, "message": safe_error_message(error)}
+    for attribute, field in (
+        ("indicator_code", "indicator"),
+        ("corp_code", "corporation"),
+        ("period_end", "period"),
+    ):
+        value = getattr(error, attribute, None)
+        if value is not None:
+            problem[field] = str(value)
+    return problem
+
+
+def _execute_l2a(
+    command: str,
+    operation: Callable[[Settings], ReconcileResult],
+) -> int:
+    settings = Settings()
+    report = reserve_report(settings.logs_dir)
+    started = utcnow()
+    try:
+        result = operation(settings)
+    except Exception as error:
+        report.write(
+            {
+                "command": command,
+                "started_at": iso_timestamp(started),
+                "finished_at": iso_timestamp(utcnow()),
+                "outcome": "fail",
+                "problem": _problem(error),
+            }
+        )
+        code = _problem(error)["code"]
+        print(f"fail code={code} report={report.path}")
+        return 1
+    total = sum(result.status_counts.values())
+    report.write(
+        {
+            "command": command,
+            "started_at": iso_timestamp(started),
+            "finished_at": iso_timestamp(utcnow()),
+            "outcome": "success",
+            "total": total,
+            "inserted": result.inserted,
+            "updated": result.updated,
+            "unchanged": result.unchanged,
+            "deleted": result.deleted,
+            "status_counts": result.status_counts,
+        }
+    )
+    print(
+        f"success total={total} inserted={result.inserted} "
+        f"updated={result.updated} unchanged={result.unchanged} "
+        f"deleted={result.deleted} report={report.path}"
+    )
+    return 0
+
+
+def _cmd_l2a_run(_args: argparse.Namespace) -> int:
+    return _execute_l2a("l2a run", run_layer2a)
+
+
+def _cmd_l2a_build_candidate(_args: argparse.Namespace) -> int:
+    return _execute_l2a(
+        "l2a build-candidate",
+        lambda settings: build_layer2a_candidate(
+            settings.layer1b_next_db,
+            settings.layer2a_next_db,
+        ),
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="mystock-l1", description=__doc__)
+    parser = argparse.ArgumentParser(prog="mystock", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
     krx = sub.add_parser("krx", help="KRX OpenAPI 일별 시세")
@@ -768,6 +859,17 @@ def build_parser() -> argparse.ArgumentParser:
     l1b_sub.add_parser(
         "identity-audit", help="L1a 공시 정체성 감사와 quarantine 원장 구축 (API 호출 없음)"
     ).set_defaults(func=_cmd_l1b_identity_audit)
+
+    l2a = sub.add_parser("l2a", help="Layer 2a current indicator snapshot")
+    l2a_sub = l2a.add_subparsers(dest="l2a_command", required=True)
+    l2a_sub.add_parser(
+        "run",
+        help="read active layer1b.db and atomically reconcile layer2a.db",
+    ).set_defaults(func=_cmd_l2a_run)
+    l2a_sub.add_parser(
+        "build-candidate",
+        help="read layer1b.next.db and create layer2a.next.db once",
+    ).set_defaults(func=_cmd_l2a_build_candidate)
 
     status = sub.add_parser("status", help="layer1a.db 현황")
     status.set_defaults(func=_cmd_status)

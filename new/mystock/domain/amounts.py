@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
@@ -51,3 +53,42 @@ def parse_amount(value: int | str | Decimal) -> Decimal:
     if not number.is_finite():
         raise _invalid(value, "NaN and Infinity are not allowed")
     return number
+
+
+def canonical_decimal(value: int | str | Decimal) -> str:
+    """Return a stable, non-exponential decimal representation."""
+    number = parse_amount(value)
+    if number == 0:
+        return "0"
+    return format(number.normalize(), "f")
+
+
+@dataclass(frozen=True, slots=True)
+class Quantity:
+    """A numeric input together with its explicit unit or currency."""
+
+    value: Decimal | None
+    unit: str
+
+    def __post_init__(self) -> None:
+        if not self.unit:
+            raise ValueError("quantity unit must not be empty")
+        if self.value is not None:
+            object.__setattr__(self, "value", parse_amount(self.value))
+
+    @property
+    def value_text(self) -> str | None:
+        return None if self.value is None else canonical_decimal(self.value)
+
+    def to_json(self) -> dict[str, str | None]:
+        """Return the canonical JSON-ready quantity object."""
+        return {"value": self.value_text, "unit": self.unit}
+
+    def to_json_text(self) -> str:
+        """Return compact canonical JSON text."""
+        return json.dumps(
+            self.to_json(),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )

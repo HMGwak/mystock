@@ -12,13 +12,14 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from mystock.db.derive import attached_layer1a, l1b_write_transaction
 from mystock.db.storage.connection import assert_layer1b_a2_schema
-from mystock.domain.period import period_end, period_months, period_start
+from mystock.domain.period import period_months, period_start
 
 _ROOT = Path(__file__).resolve().parents[2]
 _MAP_PATH = _ROOT / "reference" / "account_map.json"
@@ -198,8 +199,11 @@ def _successful_payloads(conn: sqlite3.Connection) -> list[Payload]:
     for fetch in fetches:
         try:
             params = json.loads(fetch["params_json"])
-            key = tuple(
-                str(params[field]) for field in ("corp_code", "bsns_year", "reprt_code", "fs_div")
+            key = (
+                str(params["corp_code"]),
+                str(params["bsns_year"]),
+                str(params["reprt_code"]),
+                str(params["fs_div"]),
             )
         except (TypeError, KeyError, json.JSONDecodeError):
             continue
@@ -296,8 +300,11 @@ def _failed_only_payloads(
     for row in rows:
         try:
             params = json.loads(row["params_json"])
-            key = tuple(
-                str(params[field]) for field in ("corp_code", "bsns_year", "reprt_code", "fs_div")
+            key = (
+                str(params["corp_code"]),
+                str(params["bsns_year"]),
+                str(params["reprt_code"]),
+                str(params["fs_div"]),
             )
         except (TypeError, KeyError, json.JSONDecodeError):
             continue
@@ -378,13 +385,17 @@ def _payload_problem(payload: Payload) -> tuple[str, dict[str, Any]] | None:
 
 
 def _record_quarantine(
-    conn: sqlite3.Connection, payload: Payload, reason: str, evidence: dict[str, Any]
+    conn: sqlite3.Connection,
+    payload: Payload,
+    reason: str,
+    evidence: dict[str, Any],
+    period_end_value: str | None = None,
 ) -> None:
     conn.execute(
-        """INSERT INTO l1b_dart_financial_quarantine
-           (corp_code, bsns_year, reprt_code, fs_div, fetch_id, reason_code,
-            evidence_json, detector_version)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        """INSERT INTO financial_quarantine
+           (corp_code, dart_bsns_year, reprt_code, fs_div, fetch_id, reason_code,
+            period_end, evidence_json, detector_version)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             payload.corp_code,
             payload.bsns_year,
@@ -392,25 +403,30 @@ def _record_quarantine(
             payload.fs_div,
             payload.fetch_id,
             reason,
+            period_end_value,
             json.dumps(evidence, ensure_ascii=False, sort_keys=True),
             _DETECTOR_VERSION,
         ),
     )
 
 
-def _record_provenance(conn: sqlite3.Connection, payload: Payload, receipt: str) -> None:
+def _record_provenance(
+    conn: sqlite3.Connection, payload: Payload, receipt: str, period: sqlite3.Row
+) -> None:
     if payload.payload_sha256 is None:
         raise RuntimeError("selected successful payload has no fingerprint")
     conn.execute(
-        """INSERT INTO l1b_dart_financial_provenance
-           (corp_code, bsns_year, reprt_code, fs_div, fetch_id, fetched_at,
-            raw_file, payload_rcept_no, payload_sha256, http_status, api_status, api_message)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        """INSERT INTO financial_provenance
+           (corp_code, period_end, reprt_code, fs_div, dart_bsns_year,
+            fetch_id, fetched_at, raw_file, payload_rcept_no, payload_sha256,
+            http_status, api_status, api_message)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             payload.corp_code,
-            payload.bsns_year,
+            period["period_end"],
             payload.reprt_code,
             payload.fs_div,
+            payload.bsns_year,
             payload.fetch_id,
             payload.fetched_at,
             payload.raw_file,
@@ -430,13 +446,18 @@ def _derive_one(
     table: str,
     columns: tuple[str, ...],
     statement: str,
-    fiscal_month: int,
+    period: sqlite3.Row,
 ) -> int:
     if not rows:
         return 0
     first = rows[0]
-    end = period_end(first["bsns_year"], first["reprt_code"], fiscal_month)
-    months = period_months(statement, first["reprt_code"])
+    end = date.fromisoformat(str(period["period_end"]))
+    if statement == "BS":
+        months = None
+    elif statement == "IS" and first["reprt_code"] != "11011":
+        months = period_months(statement, first["reprt_code"])
+    else:
+        months = int(period["period_months"])
     start = period_start(end, months)
     receipts = {str(row["rcept_no"]) for row in rows}
     if len(receipts) != 1:
@@ -478,20 +499,22 @@ def _derive_one(
         raise ValueError(
             f"conflicting currencies at receipt={first['rcept_no']!r}: {sorted(set(currencies))!r}"
         )
-    names = ["corp_code", "bsns_year", "reprt_code", "fs_div"]
-    row_values: list[Any] = [first[name] for name in names]
+    names = ["corp_code", "period_end", "reprt_code", "dart_bsns_year", "fs_div"]
+    row_values: list[Any] = [
+        first["corp_code"],
+        end.isoformat(),
+        first["reprt_code"],
+        first["bsns_year"],
+        first["fs_div"],
+    ]
     if statement == "IS":
         names.append("sj_div")
         row_values.append(chosen_div)
-    names.extend(["period_end", "period_start", "period_months", "currency", *columns])
-    row_values.extend(
-        [
-            end.isoformat(),
-            start.isoformat() if start else None,
-            months,
-            currencies[0] if currencies else None,
-        ]
-    )
+    if statement != "BS":
+        names.extend(["period_start", "period_months"])
+        row_values.extend([start.isoformat() if start else None, months])
+    names.extend(["currency", *columns])
+    row_values.append(currencies[0] if currencies else None)
     row_values.extend(values[name] for name in columns)
     if statement == "IS":
         names.append("net_income_parent")
@@ -520,27 +543,31 @@ def derive_accounts(
         l1b_write_transaction(l1b_conn, commit=commit),
     ):
         for table in (
-            "l1b_dart_fs_bs",
-            "l1b_dart_fs_is",
-            "l1b_dart_fs_cf",
-            "l1b_dart_financial_provenance",
-            "l1b_dart_financial_quarantine",
+            "fs_bs",
+            "fs_is",
+            "fs_cf",
+            "financial_provenance",
+            "financial_quarantine",
         ):
             l1b_conn.execute(f"DELETE FROM {table}")
         l1b_conn.execute(
-            "INSERT OR REPLACE INTO meta_l1b(key,value) VALUES ('account_map_version',?)",
+            "INSERT OR REPLACE INTO meta(key,value) VALUES ('account_map_version',?)",
             (version,),
         )
         l1b_conn.execute(
-            "INSERT OR REPLACE INTO meta_l1b(key,value) VALUES ('account_map_sha256',?)",
+            "INSERT OR REPLACE INTO meta(key,value) VALUES ('account_map_sha256',?)",
             (digest,),
         )
-        calendars = {
-            (str(row["corp_code"]), str(row["bsns_year"])): int(row["fiscal_month"])
-            for row in l1b_conn.execute(
-                "SELECT corp_code, bsns_year, fiscal_month FROM l1b_dart_fiscal_calendar"
-            )
-        }
+        periods: dict[tuple[str, str, str], list[sqlite3.Row]] = {}
+        for row in l1b_conn.execute(
+            """SELECT corp_code, period_end, reprt_code, dart_bsns_year,
+                      period_months, identity_status
+               FROM fiscal_period"""
+        ):
+            periods.setdefault(
+                (str(row["corp_code"]), str(row["dart_bsns_year"]), str(row["reprt_code"])),
+                [],
+            ).append(row)
         valid: dict[tuple[str, str, str, str], Payload] = {}
         successful = _successful_payloads(l1b_conn)
         payloads = _latest_payloads(successful)
@@ -601,9 +628,6 @@ def derive_accounts(
             {(payload.corp_code, payload.bsns_year, payload.reprt_code) for payload in payloads}
         )
         for corp_code, bsns_year, reprt_code in report_keys:
-            fiscal_month = calendars.get((corp_code, bsns_year))
-            if fiscal_month is None:
-                continue
             # CFS/OFS is chosen at report grain. A valid CFS payload wins;
             # OFS is used only when no successful valid CFS payload exists.
             cfs_key = (corp_code, bsns_year, reprt_code, "CFS")
@@ -619,6 +643,29 @@ def derive_accounts(
                 payload = valid.get((corp_code, bsns_year, reprt_code, "OFS"))
             if payload is None:
                 continue
+            period_candidates = periods.get((corp_code, bsns_year, reprt_code), [])
+            if len(period_candidates) != 1:
+                _record_quarantine(
+                    l1b_conn,
+                    payload,
+                    (
+                        "FISCAL_PERIOD_NOT_FOUND"
+                        if not period_candidates
+                        else "FISCAL_PERIOD_AMBIGUOUS"
+                    ),
+                    {"matching_period_ends": [row["period_end"] for row in period_candidates]},
+                )
+                continue
+            period = period_candidates[0]
+            if period["identity_status"] != "resolved" or period["period_months"] is None:
+                _record_quarantine(
+                    l1b_conn,
+                    payload,
+                    "FISCAL_PERIOD_UNRESOLVED",
+                    {"identity_status": period["identity_status"]},
+                    str(period["period_end"]),
+                )
+                continue
             rows = [row for row in payload.rows if row["sj_div"] in _STATEMENTS]
             receipts = {str(row["rcept_no"]) for row in rows}
             if len(receipts) != 1:
@@ -631,7 +678,7 @@ def derive_accounts(
                     {"fetch_id": payload.fetch_id, "receipts": sorted(receipts)},
                 )
                 continue
-            _record_provenance(l1b_conn, payload, next(iter(receipts)))
+            _record_provenance(l1b_conn, payload, next(iter(receipts)), period)
             by_statement = {statement: [] for statement in _STATEMENTS}
             for row in rows:
                 by_statement[str(row["sj_div"])].append(row)
@@ -640,29 +687,29 @@ def derive_accounts(
                     l1b_conn,
                     by_statement["BS"],
                     mapping,
-                    "l1b_dart_fs_bs",
+                    "fs_bs",
                     _BS_COLUMNS,
                     "BS",
-                    fiscal_month,
+                    period,
                 )
             if by_statement["IS"] or by_statement["CIS"]:
                 written += _derive_one(
                     l1b_conn,
                     by_statement["IS"] + by_statement["CIS"],
                     mapping,
-                    "l1b_dart_fs_is",
+                    "fs_is",
                     _IS_COLUMNS,
                     "IS",
-                    fiscal_month,
+                    period,
                 )
             if by_statement["CF"]:
                 written += _derive_one(
                     l1b_conn,
                     by_statement["CF"],
                     mapping,
-                    "l1b_dart_fs_cf",
+                    "fs_cf",
                     _CF_COLUMNS,
                     "CF",
-                    fiscal_month,
+                    period,
                 )
         return written

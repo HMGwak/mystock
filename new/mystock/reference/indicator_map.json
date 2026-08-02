@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "indicators": [
+    {
+      "code": "operating_profit_margin",
+      "formula": "calculate_operating_profit_margin",
+      "period_policy": "same_period",
+      "inputs": {
+        "operating_profit": {
+          "table": "fs_is",
+          "column": "operating_profit"
+        },
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        }
+      }
+    },
+    {
+      "code": "debt_to_equity_ratio",
+      "formula": "calculate_debt_to_equity_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "total_liabilities": {
+          "table": "fs_bs",
+          "column": "total_liabilities"
+        },
+        "total_equity": {
+          "table": "fs_bs",
+          "column": "total_equity"
+        }
+      }
+    },
+    {
+      "code": "return_on_ending_equity",
+      "formula": "calculate_return_on_ending_equity",
+      "period_policy": "annual_only",
+      "inputs": {
+        "net_income_parent": {
+          "table": "fs_is",
+          "column": "net_income_parent"
+        },
+        "total_equity": {
+          "table": "fs_bs",
+          "column": "total_equity"
+        }
+      }
+    }
+  ]
+}

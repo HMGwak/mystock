@@ -1,14 +1,148 @@
-"""Small immutable context shared by calculations and publication metadata."""
+"""Pure report-snapshot calculation context."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from decimal import Decimal
+from typing import cast
 
-from mystock.l2a.registry import REGISTRY_VERSION
+from mystock.domain.amounts import Quantity, parse_amount
+from mystock.l2a.formulas._core import FormulaResult
+from mystock.l2a.loader import L1bSnapshot, ReportSnapshot
+from mystock.l2a.registry import IndicatorDefinition, dispatch_formula
 
 
-@dataclass(frozen=True)
-class CalculationContext:
-    l1b_schema_fingerprint: str
-    selected_input_fingerprint: str
-    formula_registry_version: str = REGISTRY_VERSION
+@dataclass(frozen=True, slots=True)
+class SnapshotValue:
+    corp_code: str
+    period_end: str
+    reprt_code: str
+    indicator_code: str
+    value_text: str | None
+    status: str
+    reason_code: str | None
+    unit: str
+    formula_inputs_json: str
+
+    @property
+    def key(self) -> tuple[str, str, str, str]:
+        return (
+            self.corp_code,
+            self.period_end,
+            self.reprt_code,
+            self.indicator_code,
+        )
+
+    @property
+    def payload(self) -> tuple[str | None, str, str | None, str, str]:
+        return (
+            self.value_text,
+            self.status,
+            self.reason_code,
+            self.unit,
+            self.formula_inputs_json,
+        )
+
+
+def _input_quantities(
+    report: ReportSnapshot,
+    definition: IndicatorDefinition,
+) -> dict[str, Quantity]:
+    known_units = {
+        str(row["currency"]).strip()
+        for row in report.statements.values()
+        if row.get("currency") is not None and str(row["currency"]).strip()
+    }
+    fallback_unit = next(iter(known_units)) if len(known_units) == 1 else "unknown"
+    inputs: dict[str, Quantity] = {}
+    for variable, reference in definition.inputs.items():
+        row = report.statements.get(reference.table)
+        if row is None:
+            inputs[variable] = Quantity(None, fallback_unit)
+            continue
+        unit_value = row.get("currency")
+        unit = (
+            str(unit_value).strip()
+            if unit_value is not None and str(unit_value).strip()
+            else fallback_unit
+        )
+        raw_value = row.get(reference.column)
+        value = (
+            None
+            if raw_value is None
+            else parse_amount(cast(int | str | Decimal, raw_value))
+        )
+        inputs[variable] = Quantity(value, unit)
+    return inputs
+
+
+def _annual_basis_proven(
+    report: ReportSnapshot,
+    definition: IndicatorDefinition,
+) -> bool:
+    if report.period_months != 12:
+        return False
+    duration_tables = {
+        reference.table
+        for reference in definition.inputs.values()
+        if reference.table in {"fs_is", "fs_cf"}
+    }
+    return all(
+        report.statements.get(table, {}).get("period_months") == 12
+        for table in duration_tables
+    )
+
+
+def _calculate(
+    report: ReportSnapshot,
+    definition: IndicatorDefinition,
+) -> SnapshotValue:
+    inputs = _input_quantities(report, definition)
+    formula_inputs_json = json.dumps(
+        {name: quantity.to_json() for name, quantity in sorted(inputs.items())},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    if report.quarantine_reason is not None:
+        result = FormulaResult(None, "%", "invalid_input", report.quarantine_reason)
+    elif definition.period_policy == "annual_only" and report.reprt_code != "11011":
+        result = FormulaResult(None, "%", "not_applicable", "interim_period")
+    elif any(quantity.value is None for quantity in inputs.values()):
+        result = dispatch_formula(definition, inputs)
+    elif (
+        definition.period_policy == "annual_only"
+        and not _annual_basis_proven(report, definition)
+    ):
+        result = FormulaResult(
+            None,
+            "%",
+            "not_applicable",
+            "annual_period_unproven",
+        )
+    else:
+        result = dispatch_formula(definition, inputs)
+    return SnapshotValue(
+        corp_code=report.corp_code,
+        period_end=report.period_end,
+        reprt_code=report.reprt_code,
+        indicator_code=definition.code,
+        value_text=result.value_text,
+        status=result.status,
+        reason_code=result.reason_code,
+        unit=result.unit,
+        formula_inputs_json=formula_inputs_json,
+    )
+
+
+def calculate_snapshot(
+    snapshot: L1bSnapshot,
+    definitions: tuple[IndicatorDefinition, ...],
+) -> tuple[SnapshotValue, ...]:
+    """Calculate every report/indicator pair without database access."""
+    return tuple(
+        _calculate(report, definition)
+        for report in snapshot.reports
+        for definition in definitions
+    )

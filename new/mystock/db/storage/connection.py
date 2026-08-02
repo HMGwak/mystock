@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from urllib.parse import quote
 
 SCHEMA_DIR = Path(__file__).resolve().parent
 
@@ -21,93 +22,25 @@ _PRAGMAS = (
     "PRAGMA synchronous=NORMAL",
 )
 
-_A2_REQUIRED_COLUMNS = {
-    "l1b_dart_fs_bs": {"source_rcept_no": 1},
-    "l1b_dart_fs_is": {"source_rcept_no": 1, "net_income_parent": 0},
-    "l1b_dart_fs_cf": {"source_rcept_no": 1},
-    "l1b_dart_financial_provenance": {"payload_sha256": 1},
-}
-_A2_REMOVED_COLUMNS = {
-    "l1b_dart_fs_bs": {"available_at", "has_later_correction"},
-    "l1b_dart_fs_is": {"available_at", "has_later_correction", "eps_basic", "eps_diluted"},
-    "l1b_dart_fs_cf": {"available_at", "has_later_correction"},
-}
-_A2_REQUIRED_FOREIGN_KEYS = {
-    "l1b_dart_filing": {
-        ("corp_code", "l1b_dart_fiscal_calendar", "corp_code"),
-        ("bsns_year", "l1b_dart_fiscal_calendar", "bsns_year"),
-    },
-    "l1b_dart_fs_bs": {
-        ("corp_code", "l1b_dart_fiscal_calendar", "corp_code"),
-        ("bsns_year", "l1b_dart_fiscal_calendar", "bsns_year"),
-    },
-    "l1b_dart_fs_is": {
-        ("corp_code", "l1b_dart_fiscal_calendar", "corp_code"),
-        ("bsns_year", "l1b_dart_fiscal_calendar", "bsns_year"),
-    },
-    "l1b_dart_fs_cf": {
-        ("corp_code", "l1b_dart_fiscal_calendar", "corp_code"),
-        ("bsns_year", "l1b_dart_fiscal_calendar", "bsns_year"),
-    },
-    "l1b_dart_financial_provenance": {
-        ("corp_code", "l1b_dart_fiscal_calendar", "corp_code"),
-        ("bsns_year", "l1b_dart_fiscal_calendar", "bsns_year"),
-    },
-    "l1b_krx_market_cap_daily": {("stock_code", "l1b_dart_corp", "stock_code")},
-}
+def sqlite_uri(db_path: Path | str, *, mode: str | None = None) -> str:
+    """Build a SQLite URI filename for ``db_path``.
 
-_L2A_REQUIRED_COLUMNS = {
-    "l2_compute_run": {
-        "run_id",
-        "layer",
-        "status",
-        "formula_registry_version",
-        "l1b_schema_fingerprint",
-        "selected_input_fingerprint",
-        "selected_input_row_count",
-        "indicator_row_count",
-        "blocked_row_count",
-        "started_at",
-        "finished_at",
-        "error_code",
-        "error_message",
-        "metadata_json",
-    },
-    "l2_indicator_value": {
-        "run_id",
-        "corp_code",
-        "bsns_year",
-        "reprt_code",
-        "indicator_code",
-        "basis",
-        "value_text",
-        "status",
-        "reason_code",
-        "input_refs_json",
-        "input_fingerprint",
-        "provenance_json",
-    },
-    "l2_blocked_report": {
-        "run_id",
-        "corp_code",
-        "bsns_year",
-        "reprt_code",
-        "indicator_code",
-        "eligibility",
-        "reason_code",
-        "evidence_json",
-        "input_refs_json",
-        "input_fingerprint",
-    },
-}
-_L2A_REQUIRED_INDEXES = {"ix_l2_indicator_lookup", "ix_l2_blocked_lookup"}
+    The path is percent-escaped so a ``?`` or ``#`` in a directory name cannot
+    be read as URI syntax; ``mode`` is what pins an attachment to ``ro``.
+    """
+    uri = f"file:{quote(str(db_path))}"
+    return uri if mode is None else f"{uri}?mode={mode}"
 
 
-def connect(db_path: Path | str) -> sqlite3.Connection:
-    """Open (creating parent dirs) and configure a SQLite connection."""
+def connect(db_path: Path | str, *, uri: bool = False) -> sqlite3.Connection:
+    """Open (creating parent dirs) and configure a SQLite connection.
+
+    ``uri=True`` turns on SQLite's URI filename handling for this connection,
+    which is also what lets a later ``ATTACH`` on it honour ``mode=ro``.
+    """
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(sqlite_uri(path) if uri else path, uri=uri)
     conn.row_factory = sqlite3.Row
     for pragma in _PRAGMAS:
         conn.execute(pragma)
@@ -128,77 +61,233 @@ def open_layer1a(db_path: Path | str) -> sqlite3.Connection:
     return conn
 
 
+def _schema_shape(conn: sqlite3.Connection) -> dict[str, object]:
+    """Table -> exact columns, keys, constraints, strictness, and indexes."""
+    shape: dict[str, object] = {}
+    tables = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        )
+    ]
+    for table in tables:
+        columns = list(conn.execute(f"PRAGMA table_info({table})"))
+        table_sql_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+            (table,),
+        ).fetchone()
+        table_sql = " ".join(str(table_sql_row[0]).split())
+        indexes = []
+        for index in sorted(
+            conn.execute(f"PRAGMA index_list({table})"),
+            key=lambda row: str(row[1]),
+        ):
+            name = str(index[1])
+            index_sql_row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                (name,),
+            ).fetchone()
+            index_sql = (
+                ""
+                if index_sql_row is None or index_sql_row[0] is None
+                else " ".join(str(index_sql_row[0]).split())
+            )
+            indexes.append(
+                (
+                    name,
+                    int(index[2]),
+                    str(index[3]),
+                    int(index[4]),
+                    tuple(
+                        str(row[2])
+                        for row in conn.execute(f'PRAGMA index_info("{name}")')
+                    ),
+                    index_sql,
+                )
+            )
+        shape[table] = (
+            tuple((str(row[1]), str(row[2]).upper(), int(row[3]), row[4]) for row in columns),
+            tuple(str(row[1]) for row in sorted(columns, key=lambda row: row[5]) if row[5]),
+            frozenset(
+                (row[2], row[3], row[4], row[5], row[6])
+                for row in conn.execute(f"PRAGMA foreign_key_list({table})")
+            ),
+            table_sql,
+            tuple(indexes),
+        )
+    return shape
+
+
+def _layer1b_reference_shape() -> dict[str, object]:
+    """The shape the shipped ``layer1b.sql`` produces, built in memory."""
+    reference = sqlite3.connect(":memory:")
+    try:
+        reference.executescript((SCHEMA_DIR / "layer1b.sql").read_text(encoding="utf-8"))
+        return _schema_shape(reference)
+    finally:
+        reference.close()
+
+
+def _layer1b_incompatible(problems: list[str]) -> RuntimeError:
+    return RuntimeError(
+        "layer1b schema is incompatible with A2; no rows were changed. "
+        "Use a fresh L1b database path and rebuild it from L1a. "
+        f"Mismatch: {', '.join(sorted(problems))}"
+    )
+
+
+def assert_layer1b_schema(db_path: Path | str) -> None:
+    """Inspect an existing L1b file read-only before anything can write to it.
+
+    L1b has no ALTER migrations by design, and ``CREATE TABLE IF NOT EXISTS``
+    cannot reshape an existing table, so an unrecognised database has to be
+    rejected untouched rather than opened and half-used.  The probe is a
+    ``mode=ro`` URI connection taken before the parent directory, the WAL
+    pragma, the DDL, or any journal sidecar exists, so a rejected file and its
+    directory are left byte-identical.
+    """
+    path = Path(db_path)
+    if not path.exists() or not path.stat().st_size:
+        return
+    try:
+        probe = sqlite3.connect(sqlite_uri(path, mode="ro"), uri=True)
+    except sqlite3.Error as error:
+        raise _layer1b_incompatible([f"{path.name} is not readable"]) from error
+    try:
+        actual = _schema_shape(probe)
+    except sqlite3.DatabaseError as error:
+        raise _layer1b_incompatible([f"{path.name} is not a SQLite database"]) from error
+    finally:
+        probe.close()
+    reference = _layer1b_reference_shape()
+    problems = [f"{table} missing" for table in set(reference) - set(actual)]
+    problems += [f"{table} unexpected" for table in set(actual) - set(reference)]
+    problems += [
+        f"{table} shape"
+        for table in set(reference) & set(actual)
+        if actual[table] != reference[table]
+    ]
+    if problems:
+        raise _layer1b_incompatible(problems)
+
+
 def open_layer1b(db_path: Path | str) -> sqlite3.Connection:
-    """Connect to layer1b.db with its schema applied."""
-    conn = connect(db_path)
+    """Connect to layer1b.db with its schema applied.
+
+    An existing nonempty file is validated read-only first, so an incompatible
+    database is refused before any mutation.  URI mode stays on for the
+    returned connection because ``attached_layer1a`` pins L1a to ``mode=ro``.
+    """
+    assert_layer1b_schema(db_path)
+    conn = connect(db_path, uri=True)
     apply_schema(conn, "layer1b.sql")
     return conn
 
 
-def open_layer2a(db_path: Path | str) -> sqlite3.Connection:
-    """Connect to the append-only Layer 2a result database."""
+def connect_layer1b_readonly(db_path: Path | str) -> sqlite3.Connection:
+    """Open a read-only transaction that includes committed WAL content."""
     path = Path(db_path)
-    if path.exists() and path.stat().st_size:
-        probe = sqlite3.connect(path)
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    before = path.stat()
+    uri = sqlite_uri(path, mode="ro")
+    immutable = not Path(f"{path}-wal").exists()
+    if immutable:
+        uri = f"{uri}&immutable=1"
+    conn = sqlite3.connect(uri, uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("BEGIN")
+        conn.execute("PRAGMA schema_version").fetchone()
+    except BaseException:
+        conn.close()
+        raise
+    after = path.stat()
+    changed = (
+        before.st_dev,
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    ) != (
+        after.st_dev,
+        after.st_ino,
+        after.st_size,
+        after.st_mtime_ns,
+    )
+    if immutable and (Path(f"{path}-wal").exists() or changed):
+        conn.close()
+        conn = sqlite3.connect(sqlite_uri(path, mode="ro"), uri=True)
+        conn.row_factory = sqlite3.Row
         try:
-            existing = {
-                str(row[0])
-                for row in probe.execute("SELECT name FROM sqlite_master WHERE type='table'")
-            }
-            if existing & set(_L2A_REQUIRED_COLUMNS):
-                assert_layer2a_schema(probe)
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute("BEGIN")
+            conn.execute("PRAGMA schema_version").fetchone()
+        except BaseException:
+            conn.close()
+            raise
+    return conn
+
+
+def open_layer2a(db_path: Path | str) -> sqlite3.Connection:
+    """Open a fresh or exact current-snapshot Layer 2a database."""
+    path = Path(db_path)
+    if path.exists():
+        probe = sqlite3.connect(sqlite_uri(path, mode="ro"), uri=True)
+        try:
+            assert_layer2a_schema(probe)
         finally:
             probe.close()
     conn = connect(db_path)
-    apply_schema(conn, "layer2a.sql")
-    assert_layer2a_schema(conn)
+    try:
+        apply_schema(conn, "layer2a.sql")
+        assert_layer2a_schema(conn)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
 def assert_layer2a_schema(conn: sqlite3.Connection) -> None:
-    """Reject partial/obsolete L2a databases; no ALTER migration is attempted."""
-    problems: list[str] = []
-    for table, required in _L2A_REQUIRED_COLUMNS.items():
-        columns = {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
-        if not columns:
-            problems.append(f"{table} missing")
-        elif required - columns:
-            problems.append(f"{table} columns {sorted(required - columns)}")
-    run_pk = [row[1] for row in conn.execute("PRAGMA table_info(l2_compute_run)") if row[5]]
-    if run_pk != ["run_id"]:
-        problems.append("l2_compute_run primary key")
-    for table, expected in {
-        "l2_indicator_value": [
-            "run_id",
-            "corp_code",
-            "bsns_year",
-            "reprt_code",
-            "indicator_code",
-            "basis",
-        ],
-        "l2_blocked_report": ["run_id", "corp_code", "bsns_year", "reprt_code", "indicator_code"],
-    }.items():
-        primary_key = [
-            row[1]
-            for row in sorted(conn.execute(f"PRAGMA table_info({table})"), key=lambda item: item[5])
-            if row[5]
-        ]
-        if primary_key != expected:
-            problems.append(f"{table} primary key")
-    indexes = {
-        str(row[0])
-        for row in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'"
+    """Reject every partial, hybrid, prefixed, or historical L2a schema."""
+    actual = _schema_shape(conn)
+    reference_conn = sqlite3.connect(":memory:")
+    try:
+        reference_conn.executescript(
+            (SCHEMA_DIR / "layer2a.sql").read_text(encoding="utf-8")
         )
-    }
-    for index in _L2A_REQUIRED_INDEXES - indexes:
-        problems.append(f"missing index {index}")
-    for table in ("l2_indicator_value", "l2_blocked_report"):
-        foreign_keys = {
-            (row[3], row[2], row[4]) for row in conn.execute(f"PRAGMA foreign_key_list({table})")
-        }
-        if ("run_id", "l2_compute_run", "run_id") not in foreign_keys:
-            problems.append(f"{table} run_id foreign key")
+        reference = _schema_shape(reference_conn)
+        reference_sql = " ".join(
+            str(
+                reference_conn.execute(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type='table' AND name='indicator_value'"
+                ).fetchone()[0]
+            ).split()
+        )
+    finally:
+        reference_conn.close()
+    actual_tables = set(actual)
+    problems: list[str] = []
+    expected_tables = set(reference)
+    if actual_tables != expected_tables:
+        problems.append(
+            f"tables expected={sorted(expected_tables)} actual={sorted(actual_tables)}"
+        )
+    if actual.get("indicator_value") != reference.get("indicator_value"):
+        problems.append("indicator_value shape")
+    actual_row = conn.execute(
+        "SELECT sql FROM sqlite_master "
+        "WHERE type='table' AND name='indicator_value'"
+    ).fetchone()
+    actual_sql = "" if actual_row is None else " ".join(str(actual_row[0]).split())
+    if actual_sql != reference_sql:
+        problems.append("indicator_value constraints")
     if problems:
         raise RuntimeError(
             "layer2a schema is incompatible; use a fresh database path. " + "; ".join(problems)
@@ -206,35 +295,15 @@ def assert_layer2a_schema(conn: sqlite3.Connection) -> None:
 
 
 def assert_layer1b_a2_schema(conn: sqlite3.Connection) -> None:
-    """Fail before mutation when an old rebuildable L1b schema is open.
-
-    L1b has no ALTER migrations by design.  ``CREATE TABLE IF NOT EXISTS``
-    cannot change an existing table shape, so silently continuing would delete
-    derived facts and then fail during an A2 insert.  The operator must select
-    a fresh L1b path and rebuild it from immutable L1a data instead.
-    """
-    problems: list[str] = []
-    for table, required in _A2_REQUIRED_COLUMNS.items():
-        columns = {
-            str(row["name"]): int(row["notnull"])
-            for row in conn.execute(f"PRAGMA table_info({table})")
-        }
-        for name, notnull in required.items():
-            if columns.get(name) != notnull:
-                problems.append(f"{table}.{name}")
-        for name in _A2_REMOVED_COLUMNS.get(table, set()):
-            if name in columns:
-                problems.append(f"{table}.{name} (obsolete)")
-    for table, required in _A2_REQUIRED_FOREIGN_KEYS.items():
-        present = {
-            (str(row["from"]), str(row["table"]), str(row["to"]))
-            for row in conn.execute(f"PRAGMA foreign_key_list({table})")
-        }
-        for foreign_key in required - present:
-            problems.append(f"{table} foreign key {foreign_key!r}")
+    """Fail before mutation unless the open DB matches the shipped L1b DDL."""
+    actual = _schema_shape(conn)
+    reference = _layer1b_reference_shape()
+    problems = [f"{table} missing" for table in set(reference) - set(actual)]
+    problems += [f"{table} unexpected" for table in set(actual) - set(reference)]
+    problems += [
+        f"{table} shape"
+        for table in set(reference) & set(actual)
+        if actual[table] != reference[table]
+    ]
     if problems:
-        raise RuntimeError(
-            "layer1b schema is incompatible with A2; no rows were changed. "
-            "Use a fresh L1b database path and rebuild it from L1a. "
-            f"Mismatch: {', '.join(sorted(problems))}"
-        )
+        raise _layer1b_incompatible(problems)

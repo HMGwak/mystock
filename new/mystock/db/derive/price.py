@@ -1,4 +1,4 @@
-"""l1b_krx_price_daily <- layer1a's krx_daily_quote.
+"""price_daily <- layer1a's krx_daily_quote.
 
 Casts the seven numeric fields to INTEGER, drops the three derivable ones
 (mktcap, cmpprevdd_prc, fluc_rt - see layer1b.sql), and keeps only issues
@@ -14,7 +14,7 @@ from pathlib import Path
 from mystock.db.derive import attached_layer1a, l1b_write_transaction
 
 _UPSERT_SQL = """
-INSERT INTO l1b_krx_price_daily (
+INSERT INTO price_daily (
     stock_code, trade_date, isu_nm, mkt_nm, sect_tp_nm,
     close_price, open_price, high_price, low_price,
     volume, trading_value, listed_shares
@@ -55,7 +55,7 @@ ON CONFLICT (stock_code, trade_date) DO UPDATE SET
 def derive_price(
     l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str, *, commit: bool = True
 ) -> int:
-    """Rebuild l1b_krx_price_daily from layer1a.db. Idempotent - rerunning
+    """Rebuild price_daily from layer1a.db. Idempotent - rerunning
     overwrites each (stock_code, trade_date) with the same values. Returns
     the number of rows inserted or updated."""
     with (

@@ -44,7 +44,7 @@ COMMON_CORP = {
     "stock_code": "005930",
     "modify_date": "20260101",
 }
-# unlisted / not on KRX at all - must be excluded from l1b_dart_corp too.
+# unlisted / not on KRX at all - must be excluded from corp too.
 UNLISTED_CORP = {
     "corp_code": "00434003",
     "corp_name": "다코",
@@ -109,7 +109,7 @@ def test_preferred_stock_excluded(l1a, l1b, tmp_path: Path) -> None:
 
     written = derive_price(l1b, tmp_path / "db" / "layer1a.db")
     assert written == 1
-    rows = l1b.execute("SELECT stock_code FROM l1b_krx_price_daily").fetchall()
+    rows = l1b.execute("SELECT stock_code FROM price_daily").fetchall()
     assert [r["stock_code"] for r in rows] == ["005930"]
 
 
@@ -122,7 +122,7 @@ def test_numeric_fields_are_cast_and_dropped_fields_are_gone(l1a, l1b, tmp_path:
     row = l1b.execute(
         "SELECT typeof(close_price) AS t, close_price, open_price, high_price, low_price,"
         " volume, trading_value, listed_shares, trade_date, mkt_nm, sect_tp_nm, isu_nm"
-        " FROM l1b_krx_price_daily"
+        " FROM price_daily"
     ).fetchone()
     assert row["t"] == "integer"
     assert row["close_price"] == 70000
@@ -137,7 +137,7 @@ def test_numeric_fields_are_cast_and_dropped_fields_are_gone(l1a, l1b, tmp_path:
     assert row["sect_tp_nm"] == ""
     assert row["isu_nm"] == "삼성전자"
 
-    columns = {r[1] for r in l1b.execute("PRAGMA table_info(l1b_krx_price_daily)")}
+    columns = {r[1] for r in l1b.execute("PRAGMA table_info(price_daily)")}
     assert "mktcap" not in columns
     assert "cmpprevdd_prc" not in columns
     assert "fluc_rt" not in columns
@@ -151,7 +151,7 @@ def test_derive_price_is_idempotent(l1a, l1b, tmp_path: Path) -> None:
     first = derive_price(l1b, tmp_path / "db" / "layer1a.db")
     second = derive_price(l1b, tmp_path / "db" / "layer1a.db")
     assert first == second == 1
-    assert l1b.execute("SELECT COUNT(*) FROM l1b_krx_price_daily").fetchone()[0] == 1
+    assert l1b.execute("SELECT COUNT(*) FROM price_daily").fetchone()[0] == 1
 
 
 def test_derive_price_refreshes_changed_values(l1a, l1b, tmp_path: Path) -> None:
@@ -163,7 +163,7 @@ def test_derive_price_refreshes_changed_values(l1a, l1b, tmp_path: Path) -> None
     l1a.execute("UPDATE krx_daily_quote SET tdd_clsprc = '71111' WHERE isu_cd = '005930'")
     l1a.commit()
     derive_price(l1b, tmp_path / "db" / "layer1a.db")
-    row = l1b.execute("SELECT close_price FROM l1b_krx_price_daily").fetchone()
+    row = l1b.execute("SELECT close_price FROM price_daily").fetchone()
     assert row["close_price"] == 71111
 
 
@@ -186,7 +186,7 @@ def test_only_krx_listed_corps_are_kept(l1a, l1b, tmp_path: Path) -> None:
     written = derive_corporation(l1b, tmp_path / "db" / "layer1a.db")
     assert written == 1
     row = l1b.execute(
-        "SELECT corp_code, stock_code, fiscal_month, induty_code FROM l1b_dart_corp"
+        "SELECT corp_code, stock_code, fiscal_month, induty_code FROM corp"
     ).fetchone()
     assert row["corp_code"] == "00126380"
     assert row["stock_code"] == "005930"
@@ -205,7 +205,7 @@ def test_fiscal_month_is_integer(l1a, l1b, tmp_path: Path) -> None:
 
     derive_corporation(l1b, tmp_path / "db" / "layer1a.db")
     row = l1b.execute(
-        "SELECT typeof(fiscal_month) AS t, fiscal_month FROM l1b_dart_corp"
+        "SELECT typeof(fiscal_month) AS t, fiscal_month FROM corp"
     ).fetchone()
     assert row["t"] == "integer"
     assert row["fiscal_month"] == 3
@@ -230,7 +230,7 @@ def test_uses_latest_dart_company_fetch_not_an_earlier_one(l1a, l1b, tmp_path: P
     l1a.commit()
 
     derive_corporation(l1b, tmp_path / "db" / "layer1a.db")
-    row = l1b.execute("SELECT fiscal_month, induty_code FROM l1b_dart_corp").fetchone()
+    row = l1b.execute("SELECT fiscal_month, induty_code FROM corp").fetchone()
     assert row["fiscal_month"] == 12
     assert row["induty_code"] == "26410"
 
@@ -251,7 +251,7 @@ def test_derive_corporation_is_idempotent(l1a, l1b, tmp_path: Path) -> None:
     first = derive_corporation(l1b, tmp_path / "db" / "layer1a.db")
     second = derive_corporation(l1b, tmp_path / "db" / "layer1a.db")
     assert first == second == 1
-    assert l1b.execute("SELECT COUNT(*) FROM l1b_dart_corp").fetchone()[0] == 1
+    assert l1b.execute("SELECT COUNT(*) FROM corp").fetchone()[0] == 1
 
 
 def test_rebuild_removes_corp_absent_from_newest_krx_roster_and_cascades_market_cap(
@@ -307,6 +307,6 @@ def test_rebuild_removes_corp_absent_from_newest_krx_roster_and_cascades_market_
     assert derive_corporation(l1b, tmp_path / "db" / "layer1a.db") == 1
     assert [
         tuple(row)
-        for row in l1b.execute("SELECT corp_code, stock_code FROM l1b_dart_corp ORDER BY corp_code")
+        for row in l1b.execute("SELECT corp_code, stock_code FROM corp ORDER BY corp_code")
     ] == [("00200000", "000020")]
-    assert l1b.execute("SELECT COUNT(*) FROM l1b_krx_market_cap_daily").fetchone()[0] == 0
+    assert l1b.execute("SELECT COUNT(*) FROM market_cap_daily").fetchone()[0] == 0

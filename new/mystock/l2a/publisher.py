@@ -1,132 +1,87 @@
-"""Atomic append-only publication of staged L2a results."""
+"""Atomic current-snapshot reconciliation."""
 
 from __future__ import annotations
 
-import json
 import sqlite3
-from datetime import UTC, datetime
+from collections import Counter
+from dataclasses import dataclass
+
+from mystock.l2a.context import SnapshotValue
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
+@dataclass(frozen=True, slots=True)
+class ReconcileResult:
+    inserted: int
+    updated: int
+    unchanged: int
+    deleted: int
+    status_counts: dict[str, int]
 
 
-def publish_staged(
+def reconcile_snapshot(
     conn: sqlite3.Connection,
-    *,
-    run_id: str,
-    formula_registry_version: str,
-    l1b_schema_fingerprint: str,
-    selected_input_fingerprint: str,
-    selected_input_row_count: int,
-    metadata: dict[str, object] | None = None,
-) -> tuple[int, int]:
-    """Publish every staged row in one transaction; return value/blocked counts."""
-    values = conn.execute("SELECT * FROM temp.l2_stage_value").fetchall()
-    blocked = conn.execute("SELECT * FROM temp.l2_stage_blocked").fetchall()
-    started = _now()
+    values: tuple[SnapshotValue, ...],
+) -> ReconcileResult:
+    """Reconcile the full current snapshot in one durable transaction."""
+    existing = {
+        (
+            str(row["corp_code"]),
+            str(row["period_end"]),
+            str(row["reprt_code"]),
+            str(row["indicator_code"]),
+        ): (
+            row["value_text"],
+            str(row["status"]),
+            row["reason_code"],
+            str(row["unit"]),
+            str(row["formula_inputs_json"]),
+        )
+        for row in conn.execute("SELECT * FROM indicator_value")
+    }
+    current = {value.key: value for value in values}
+    inserted = sum(key not in existing for key in current)
+    updated = sum(
+        key in existing and existing[key] != value.payload
+        for key, value in current.items()
+    )
+    unchanged = sum(
+        key in existing and existing[key] == value.payload
+        for key, value in current.items()
+    )
+    stale = set(existing) - set(current)
+
     conn.execute("BEGIN IMMEDIATE")
     try:
-        conn.execute(
-            """INSERT INTO l2_compute_run
-            (run_id, layer, status, formula_registry_version, l1b_schema_fingerprint,
-             selected_input_fingerprint, selected_input_row_count, indicator_row_count,
-             blocked_row_count, started_at, finished_at, error_code, error_message, metadata_json)
-            VALUES (?, 'l2a', 'complete', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)""",
-            (
-                run_id,
-                formula_registry_version,
-                l1b_schema_fingerprint,
-                selected_input_fingerprint,
-                selected_input_row_count,
-                len(values),
-                len(blocked),
-                started,
-                _now(),
-                json.dumps(metadata or {}, sort_keys=True),
-            ),
-        )
+        for key, value in current.items():
+            if key in existing and existing[key] == value.payload:
+                continue
+            conn.execute(
+                """
+                INSERT INTO indicator_value VALUES (?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(corp_code,period_end,reprt_code,indicator_code)
+                DO UPDATE SET value_text=excluded.value_text,
+                              status=excluded.status,
+                              reason_code=excluded.reason_code,
+                              unit=excluded.unit,
+                              formula_inputs_json=excluded.formula_inputs_json
+                """,
+                (*value.key, *value.payload),
+            )
         conn.executemany(
-            """INSERT INTO l2_indicator_value
-            (run_id, corp_code, bsns_year, reprt_code, indicator_code, basis, value_text,
-             status, reason_code, input_refs_json, input_fingerprint, provenance_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            [
-                (
-                    run_id,
-                    row["corp_code"],
-                    row["bsns_year"],
-                    row["reprt_code"],
-                    row["indicator_code"],
-                    row["basis"],
-                    row["value_text"],
-                    row["status"],
-                    row["reason_code"],
-                    row["input_refs_json"],
-                    row["input_fingerprint"],
-                    row["provenance_json"],
-                )
-                for row in values
-            ],
-        )
-        conn.executemany(
-            """INSERT INTO l2_blocked_report
-            (run_id, corp_code, bsns_year, reprt_code, indicator_code, eligibility, reason_code,
-             evidence_json, input_refs_json, input_fingerprint)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            [
-                (
-                    run_id,
-                    row["corp_code"],
-                    row["bsns_year"],
-                    row["reprt_code"],
-                    row["indicator_code"],
-                    row["eligibility"],
-                    row["reason_code"],
-                    row["evidence_json"],
-                    row["input_refs_json"],
-                    row["input_fingerprint"],
-                )
-                for row in blocked
-            ],
+            """
+            DELETE FROM indicator_value
+            WHERE corp_code=? AND period_end=? AND reprt_code=? AND indicator_code=?
+            """,
+            sorted(stale),
         )
         conn.commit()
-    except Exception:
+    except BaseException:
         conn.rollback()
         raise
-    return len(values), len(blocked)
-
-
-def record_failed_run(
-    conn: sqlite3.Connection,
-    *,
-    run_id: str,
-    formula_registry_version: str,
-    l1b_schema_fingerprint: str,
-    selected_input_fingerprint: str,
-    selected_input_row_count: int,
-    started_at: str,
-    error: BaseException,
-    metadata: dict[str, object] | None = None,
-) -> None:
-    """Record a failed run separately, after all partial staging is discarded."""
-    conn.execute(
-        """INSERT INTO l2_compute_run
-        (run_id, layer, status, formula_registry_version, l1b_schema_fingerprint,
-         selected_input_fingerprint, selected_input_row_count, indicator_row_count,
-         blocked_row_count, started_at, finished_at, error_code, error_message, metadata_json)
-        VALUES (?, 'l2a', 'failed', ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)""",
-        (
-            run_id,
-            formula_registry_version,
-            l1b_schema_fingerprint,
-            selected_input_fingerprint,
-            selected_input_row_count,
-            started_at,
-            _now(),
-            type(error).__name__,
-            str(error),
-            json.dumps(metadata or {}, sort_keys=True),
-        ),
+    return ReconcileResult(
+        inserted=inserted,
+        updated=updated,
+        unchanged=unchanged,
+        deleted=len(stale),
+        status_counts=dict(sorted(Counter(value.status for value in values).items())),
     )
-    conn.commit()

@@ -1,6 +1,6 @@
 """Derive company total market capitalization from L1a KRX issue quotes.
 
-``l1b_krx_price_daily`` remains a common-share price table.  This module
+``price_daily`` remains a common-share price table.  This module
 separately preserves the common issue plus every prefix-linked preferred issue
 so valuation inputs never silently omit preferred capitalization.
 """
@@ -26,14 +26,14 @@ def _market_cap(value: object, *, isu_cd: str, trade_date: str) -> int:
 def _validate_latest_link_contract(conn: sqlite3.Connection) -> None:
     """Validate §1.6.1 against the latest KRX trading day only.
 
-    ``l1b_dart_corp`` is itself a latest-trading-day common-share roster.
+    ``corp`` is itself a latest-trading-day common-share roster.
     Historical KRX quotes include delisted issues, so applying this contract
     to every date would reject valid rebuilds for facts that are intentionally
     outside the current company roster.
     """
     common = [
         str(row["stock_code"])
-        for row in conn.execute("SELECT stock_code FROM l1b_dart_corp ORDER BY stock_code")
+        for row in conn.execute("SELECT stock_code FROM corp ORDER BY stock_code")
     ]
     if any(len(code) != 6 or not code.endswith("0") for code in common):
         raise RuntimeError(
@@ -64,18 +64,18 @@ def _validate_latest_link_contract(conn: sqlite3.Connection) -> None:
 def derive_market_cap(
     l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str, *, commit: bool = True
 ) -> int:
-    """Rebuild ``l1b_krx_market_cap_daily`` and enforce the link contract."""
+    """Rebuild ``market_cap_daily`` and enforce the link contract."""
     with (
         attached_layer1a(l1b_conn, layer1a_db_path),
         l1b_write_transaction(l1b_conn, commit=commit),
     ):
         _validate_latest_link_contract(l1b_conn)
-        l1b_conn.execute("DELETE FROM l1b_krx_market_cap_daily")
+        l1b_conn.execute("DELETE FROM market_cap_daily")
         common_rows = l1b_conn.execute(
             """
             SELECT c.stock_code, q.bas_dd, q.mktcap,
                    p.isu_cd AS preferred_isu_cd, p.mktcap AS preferred_mktcap
-            FROM l1b_dart_corp AS c
+            FROM corp AS c
             JOIN l1a.krx_daily_quote AS q ON q.isu_cd = c.stock_code
             LEFT JOIN l1a.krx_daily_quote AS p
               ON p.bas_dd = q.bas_dd
@@ -124,7 +124,7 @@ def derive_market_cap(
                 preferred_cap = None
                 total_cap = None
             l1b_conn.execute(
-                """INSERT INTO l1b_krx_market_cap_daily
+                """INSERT INTO market_cap_daily
                    (stock_code, trade_date, common_market_cap, preferred_market_cap,
                     total_market_cap, preferred_issue_count, preferred_issues_json)
                    VALUES (?, ?, ?, ?, ?, ?, ?)""",

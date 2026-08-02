@@ -1,38 +1,93 @@
-"""Read-only L1b snapshot loader used by the L2a runner and audits."""
+"""Materialize one report-grain Layer 1b read snapshot."""
 
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
+class ReportSnapshot:
+    corp_code: str
+    period_end: str
+    reprt_code: str
+    dart_bsns_year: str
+    period_months: int | None
+    identity_status: str
+    statements: Mapping[str, Mapping[str, object]]
+    quarantine_reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class L1bSnapshot:
-    """Rows selected during one SQLite read transaction."""
+    reports: tuple[ReportSnapshot, ...]
 
-    report_keys: tuple[tuple[str, str, str], ...]
-    facts: tuple[dict[str, object], ...]
+
+def _row_dict(row: sqlite3.Row) -> Mapping[str, object]:
+    return MappingProxyType({str(key): row[key] for key in row.keys()})
 
 
 def load_l1b_snapshot(conn: sqlite3.Connection) -> L1bSnapshot:
-    """Materialize L1b rows without writing or consulting L1a/raw tables."""
-    keys = conn.execute(
-        """SELECT DISTINCT corp_code, bsns_year, reprt_code FROM (
-        SELECT corp_code, bsns_year, reprt_code FROM l1b_dart_fs_bs
-        UNION ALL SELECT corp_code, bsns_year, reprt_code FROM l1b_dart_fs_is
-        UNION ALL SELECT corp_code, bsns_year, reprt_code FROM l1b_dart_fs_cf
-        ) ORDER BY corp_code, bsns_year, reprt_code"""
-    ).fetchall()
-    facts: list[dict[str, object]] = []
-    for table in (
-        "l1b_dart_fs_bs",
-        "l1b_dart_fs_is",
-        "l1b_dart_fs_cf",
-        "l1b_dart_financial_provenance",
+    """Read the complete current report universe inside the caller's snapshot."""
+    statement_rows: dict[
+        tuple[str, str, str],
+        dict[str, Mapping[str, object]],
+    ] = {}
+    for table in ("fs_bs", "fs_is", "fs_cf"):
+        for row in conn.execute(
+            f"SELECT * FROM {table} ORDER BY corp_code,period_end,reprt_code"
+        ):
+            key = (str(row["corp_code"]), str(row["period_end"]), str(row["reprt_code"]))
+            statement_rows.setdefault(key, {})[table] = _row_dict(row)
+
+    quarantine: dict[tuple[str, str, str], str] = {}
+    for row in conn.execute(
+        """
+        SELECT corp_code,dart_bsns_year,reprt_code,reason_code
+        FROM financial_quarantine
+        ORDER BY corp_code,dart_bsns_year,reprt_code,fetch_id DESC,reason_code
+        """
     ):
-        for row in conn.execute(f"SELECT * FROM {table} ORDER BY corp_code, bsns_year, reprt_code"):
-            facts.append({"table": table, **{str(k): row[k] for k in row.keys()}})
-    return L1bSnapshot(tuple((str(row[0]), str(row[1]), str(row[2])) for row in keys), tuple(facts))
+        key = (
+            str(row["corp_code"]),
+            str(row["dart_bsns_year"]),
+            str(row["reprt_code"]),
+        )
+        quarantine.setdefault(key, str(row["reason_code"]))
 
-
-load_inputs = load_l1b_snapshot
+    reports: list[ReportSnapshot] = []
+    for row in conn.execute(
+        """
+        SELECT corp_code,period_end,reprt_code,dart_bsns_year,
+               period_months,identity_status
+        FROM fiscal_period
+        ORDER BY corp_code,period_end,reprt_code
+        """
+    ):
+        report_key = (
+            str(row["corp_code"]),
+            str(row["period_end"]),
+            str(row["reprt_code"]),
+        )
+        quarantine_key = (
+            str(row["corp_code"]),
+            str(row["dart_bsns_year"]),
+            str(row["reprt_code"]),
+        )
+        reports.append(
+            ReportSnapshot(
+                corp_code=report_key[0],
+                period_end=report_key[1],
+                reprt_code=report_key[2],
+                dart_bsns_year=quarantine_key[1],
+                period_months=(
+                    None if row["period_months"] is None else int(row["period_months"])
+                ),
+                identity_status=str(row["identity_status"]),
+                statements=MappingProxyType(statement_rows.get(report_key, {})),
+                quarantine_reason=quarantine.get(quarantine_key),
+            )
+        )
+    return L1bSnapshot(tuple(reports))

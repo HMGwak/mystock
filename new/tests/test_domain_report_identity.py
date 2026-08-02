@@ -1,133 +1,71 @@
-import pytest
+from datetime import date
 
 from mystock.domain.periodic_report_identity import (
-    INVALID_FISCAL_MONTH,
-    PERIOD_MONTH_CONFLICT,
-    QUARTER_MONTH_CONFLICT,
-    UNMAPPED_SUFFIX,
-    IdentityConflict,
-    ReportIdentity,
+    FiscalReport,
+    ResolvedFiscalPeriod,
     correction_kind,
     normalize_report_name,
-    resolve_identity,
+    parse_report_suffix,
+    resolve_fiscal_periods,
 )
 
 
-@pytest.mark.parametrize("fiscal_month", range(1, 13))
-@pytest.mark.parametrize(
-    ("report_kind", "suffix_offset", "expected_code"),
-    [
-        ("사업보고서", 0, "11011"),
-        ("반기보고서", 6, "11012"),
-        ("분기보고서", 3, "11013"),
-        ("분기보고서", 9, "11014"),
-    ],
-)
-def test_all_fiscal_months_and_periodic_report_kinds(
-    fiscal_month: int, report_kind: str, suffix_offset: int, expected_code: str
-) -> None:
-    suffix_month = ((fiscal_month - 1 + suffix_offset) % 12) + 1
-    result = resolve_identity(
-        report_nm=f"{report_kind} (2025.{suffix_month:02d})",
-        fiscal_month=fiscal_month,
+def _report(receipt: str, code: str, name: str, year: str = "ignored") -> FiscalReport:
+    return FiscalReport(year, receipt, code, name)
+
+
+def test_suffix_parser_normalizes_stacked_corrections() -> None:
+    canonical, corrected = normalize_report_name(
+        "[기재정정] [첨부정정] 사업보고서 (2025.03)"
     )
-    assert result == ReportIdentity(
-        bsns_year="2025",
-        reprt_code=expected_code,
-        report_kind=report_kind,
-        suffix_year="2025",
-        suffix_month=f"{suffix_month:02d}",
+    suffix = parse_report_suffix(canonical)
+    assert canonical == "사업보고서(2025.03)"
+    assert corrected is True
+    assert correction_kind("[기재정정] 사업보고서 (2025.03)") == "기재정정"
+    assert suffix is not None
+    assert (suffix.suffix_year, suffix.suffix_month) == ("2025", "03")
+
+
+def test_resolver_uses_suffix_dates_and_report_code_across_calendar_year() -> None:
+    reports = (
+        _report("annual", "11011", "사업보고서 (2026.03)", "1900"),
+        _report("q1", "11013", "분기보고서 (2025.06)", "2099"),
+        _report("q3", "11014", "분기보고서 (2025.12)", "bad"),
     )
-
-
-@pytest.mark.parametrize(
-    ("report_nm", "fiscal_month", "expected_code"),
-    [
-        # 만호제강 (00120872), actual fiscal month 6.
-        ("사업보고서 (2025.06)", 6, "11011"),
-        # 메이슨캐피탈 (00136101), actual fiscal month 3.
-        ("사업보고서 (2026.03)", 3, "11011"),
-        ("분기보고서 (2025.09)", 6, "11013"),
-        ("분기보고서 (2026.03)", 6, "11014"),
-        ("분기보고서 (2025.09)", 12, "11014"),
-    ],
-)
-def test_verified_non_december_examples(
-    report_nm: str, fiscal_month: int, expected_code: str
-) -> None:
-    result = resolve_identity(report_nm=report_nm, fiscal_month=fiscal_month)
-    assert isinstance(result, ReportIdentity)
-    assert result.reprt_code == expected_code
-
-
-def test_correction_prefixes_are_normalized_and_classified() -> None:
-    canonical, had_prefix = normalize_report_name("[기재정정] 사업보고서 (2024.12)")
-    assert canonical == "사업보고서(2024.12)"
-    assert had_prefix is True
-    assert correction_kind("[기재정정] 사업보고서 (2024.12)") == "기재정정"
-    assert correction_kind("[첨부정정][기재정정] 사업보고서 (2024.12)") == "첨부정정"
-    result = resolve_identity(
-        report_nm="[기재정정] 사업보고서 (2024.12)", fiscal_month=12
-    )
-    assert isinstance(result, ReportIdentity)
-    assert result.reprt_code == "11011"
-
-
-def test_double_correction_has_same_canonical_name() -> None:
-    one, _ = normalize_report_name("[기재정정] 사업보고서 (2024.12)")
-    two, _ = normalize_report_name("[기재정정][첨부정정] 사업보고서 (2024.12)")
-    assert one == two
-
-
-def test_unmapped_suffix_is_an_explicit_conflict() -> None:
-    result = resolve_identity(report_nm="주요사항보고서 (2025.12)", fiscal_month=12)
-    assert result == IdentityConflict(
-        reason_code=UNMAPPED_SUFFIX,
-        detail="report name does not match a periodic report suffix: '주요사항보고서 (2025.12)'",
+    periods = resolve_fiscal_periods(reports)
+    assert periods == (
+        ResolvedFiscalPeriod(
+            reports[1], date(2025, 6, 30), date(2025, 4, 1), 3,
+            2026, 1, date(2026, 3, 31), False, "annual_report", "annual", None,
+        ),
+        ResolvedFiscalPeriod(
+            reports[2], date(2025, 12, 31), date(2025, 4, 1), 9,
+            2026, 3, date(2026, 3, 31), False, "annual_report", "annual", None,
+        ),
+        ResolvedFiscalPeriod(
+            reports[0], date(2026, 3, 31), date(2025, 4, 1), 12,
+            2026, 4, date(2026, 3, 31), False, "annual_report", "annual", None,
+        ),
     )
 
 
-@pytest.mark.parametrize("fiscal_month", [0, 13, True, "12"])
-def test_invalid_fiscal_month_is_an_explicit_conflict(fiscal_month: object) -> None:
-    result = resolve_identity(
-        report_nm="사업보고서 (2025.12)", fiscal_month=fiscal_month  # type: ignore[arg-type]
+def test_resolver_marks_short_fiscal_year_as_transition() -> None:
+    reports = (
+        _report("a24", "11011", "사업보고서 (2024.12)"),
+        _report("a25", "11011", "사업보고서 (2025.06)"),
     )
-    assert isinstance(result, IdentityConflict)
-    assert result.reason_code == INVALID_FISCAL_MONTH
+    periods = resolve_fiscal_periods(reports)
+    assert periods[1].period_start == date(2025, 1, 1)
+    assert periods[1].period_months == 6
+    assert periods[1].is_transition_period is True
 
 
-def test_quarter_month_conflict_is_not_silently_corrected() -> None:
-    result = resolve_identity(report_nm="분기보고서 (2025.05)", fiscal_month=12)
-    assert isinstance(result, IdentityConflict)
-    assert result.reason_code == QUARTER_MONTH_CONFLICT
-
-
-@pytest.mark.parametrize(
-    "report_nm",
-    ["사업보고서 (2025.12)", "반기보고서 (2025.06)"],
-)
-def test_non_quarter_month_conflict_is_explicit(report_nm: str) -> None:
-    result = resolve_identity(report_nm=report_nm, fiscal_month=6)
-    assert isinstance(result, IdentityConflict)
-    assert result.reason_code == PERIOD_MONTH_CONFLICT
-
-
-def test_manho_steel_wrong_acc_mt_is_rejected_at_business_report_boundary() -> None:
-    result = resolve_identity(report_nm="사업보고서 (2025.06)", fiscal_month=12)
-    assert isinstance(result, IdentityConflict)
-    assert result.reason_code == PERIOD_MONTH_CONFLICT
-
-
-@pytest.mark.parametrize(
-    "report_nm",
-    [
-        "사업보고서 (2024.13)",
-        "사업보고서 (2024.00)",
-        "반기보고서 (2025.99)",
-        "사업보고서 (2024.12)extra",
-    ],
-)
-def test_invalid_or_trailing_period_suffix_is_unmapped(report_nm: str) -> None:
-    result = resolve_identity(report_nm=report_nm, fiscal_month=12)
-    assert isinstance(result, IdentityConflict)
-    assert result.reason_code == UNMAPPED_SUFFIX
+def test_corrected_annual_duplicate_is_one_classification() -> None:
+    reports = (
+        _report("20250301000001", "11011", "사업보고서 (2024.12)"),
+        _report("20250302000002", "11011", "[기재정정] 사업보고서 (2024.12)"),
+    )
+    periods = resolve_fiscal_periods(reports)
+    assert len(periods) == 1
+    assert periods[0].report.rcept_no == "20250302000002"
+    assert periods[0].classification_rcept_no == "20250302000002"
