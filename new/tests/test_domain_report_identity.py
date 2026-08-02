@@ -55,6 +55,7 @@ def test_resolver_marks_short_fiscal_year_as_transition() -> None:
         _report("a25", "11011", "사업보고서 (2025.06)"),
     )
     periods = resolve_fiscal_periods(reports)
+    assert isinstance(periods[1], ResolvedFiscalPeriod)
     assert periods[1].period_start == date(2025, 1, 1)
     assert periods[1].period_months == 6
     assert periods[1].is_transition_period is True
@@ -67,5 +68,6 @@ def test_corrected_annual_duplicate_is_one_classification() -> None:
     )
     periods = resolve_fiscal_periods(reports)
     assert len(periods) == 1
+    assert isinstance(periods[0], ResolvedFiscalPeriod)
     assert periods[0].report.rcept_no == "20250302000002"
     assert periods[0].classification_rcept_no == "20250302000002"

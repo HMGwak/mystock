@@ -304,8 +304,8 @@ def test_readonly_snapshot_retries_when_wal_appears_during_open(
 
     def racing_connect(
         database: str | bytes | Path,
-        *args: object,
-        **kwargs: object,
+        *,
+        uri: bool = False,
     ) -> sqlite3.Connection:
         nonlocal injected
         if not injected and "immutable=1" in str(database):
@@ -315,7 +315,7 @@ def test_readonly_snapshot_retries_when_wal_appears_during_open(
             writer.execute("UPDATE fs_is SET operating_profit=20")
             writer.commit()
             writers.append(writer)
-        return real_connect(database, *args, **kwargs)
+        return real_connect(database, uri=uri)
 
     monkeypatch.setattr(connection.sqlite3, "connect", racing_connect)
     try:

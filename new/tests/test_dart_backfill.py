@@ -14,7 +14,7 @@ from mystock.db.ingestion.dart.backfill import (
     listed_corp_codes,
     refetch_stale,
 )
-from mystock.db.ingestion.dart.client import DartClient
+from mystock.db.ingestion.dart.client import DartClient, Row
 from mystock.db.ingestion.dart.reconcile import FinancialFreshnessFinding
 from mystock.db.storage.connection import open_layer1a
 
@@ -22,17 +22,17 @@ CORP_A = "00100258"  # never has data, both CFS/OFS always 013
 CORP_B = "00101257"  # OFS has real data
 
 
-def _envelope(status: str, rows: list[dict] | None = None) -> bytes:
+def _envelope(status: str, rows: list[Row] | None = None) -> bytes:
     import json
 
     message = "정상" if status == "000" else "조회된 데이타가 없습니다."
-    payload: dict = {"status": status, "message": message}
+    payload: dict[str, object] = {"status": status, "message": message}
     if rows is not None:
         payload["list"] = rows
     return json.dumps(payload, ensure_ascii=False).encode()
 
 
-def _account_row(corp_code: str) -> dict:
+def _account_row(corp_code: str) -> Row:
     return {
         "rcept_no": "20260515000001",
         "reprt_code": "11012",

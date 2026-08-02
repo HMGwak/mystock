@@ -18,6 +18,7 @@ from mystock.db.ingestion.dart.client import (
     DartClient,
     DartError,
     DartQuotaExhausted,
+    Row,
     parse_corp_list_zip,
     parse_envelope,
     parse_flat_envelope,
@@ -83,8 +84,8 @@ FINANCIAL_ROW = {
 }
 
 
-def _envelope(status: str, message: str, rows: list[dict] | None = None) -> bytes:
-    payload: dict = {"status": status, "message": message}
+def _envelope(status: str, message: str, rows: list[Row] | None = None) -> bytes:
+    payload: dict[str, object] = {"status": status, "message": message}
     if rows is not None:
         payload["list"] = rows
     return json.dumps(payload, ensure_ascii=False).encode()
@@ -512,7 +513,7 @@ def test_client_company_quota_exhausted_raises() -> None:
 
 
 def test_client_sends_crtfc_key_on_every_call() -> None:
-    seen: dict = {}
+    seen: dict[str, str | None] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["key"] = request.url.params.get("crtfc_key")

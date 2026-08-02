@@ -1,9 +1,13 @@
+from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
+from typing import cast
 
 import pytest
 
 from mystock.domain.amounts import parse_amount
+
+_parse_untyped = cast(Callable[[object], Decimal], parse_amount)
 
 
 @pytest.mark.parametrize(
@@ -15,7 +19,9 @@ from mystock.domain.amounts import parse_amount
         ("(1,234)", Decimal("-1234")),
     ],
 )
-def test_parse_amount_accepts_supported_values(value: object, expected: Decimal) -> None:
+def test_parse_amount_accepts_supported_values(
+    value: int | str | Decimal, expected: Decimal
+) -> None:
     assert parse_amount(value) == expected
 
 
@@ -25,13 +31,13 @@ def test_parse_amount_accepts_supported_values(value: object, expected: Decimal)
 )
 def test_parse_amount_rejects_invalid_values(value: object) -> None:
     with pytest.raises(ValueError, match="invalid amount"):
-        parse_amount(value)  # type: ignore[arg-type]
+        _parse_untyped(value)
 
 
 @pytest.mark.parametrize("value", [date(2025, 1, 1), datetime(2025, 1, 1)])
 def test_parse_amount_rejects_dates(value: date | datetime) -> None:
     with pytest.raises(ValueError, match="date/datetime"):
-        parse_amount(value)  # type: ignore[arg-type]
+        _parse_untyped(value)
 
 
 @pytest.mark.parametrize(

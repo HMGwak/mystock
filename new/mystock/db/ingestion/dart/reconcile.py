@@ -136,8 +136,11 @@ def financial_freshness_audit(
     for row in rows:
         try:
             params = json.loads(row["params_json"])
-            key = tuple(
-                str(params[field]) for field in ("corp_code", "bsns_year", "reprt_code", "fs_div")
+            key = (
+                str(params["corp_code"]),
+                str(params["bsns_year"]),
+                str(params["reprt_code"]),
+                str(params["fs_div"]),
             )
         except (TypeError, KeyError, json.JSONDecodeError):
             continue

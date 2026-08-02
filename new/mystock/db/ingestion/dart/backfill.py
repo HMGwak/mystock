@@ -21,9 +21,16 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from mystock.db.ingestion.dart import raw as dart_raw
-from mystock.db.ingestion.dart.client import DartClient, DartQuotaExhausted, FsDiv, ReportCode
+from mystock.db.ingestion.dart.client import (
+    DartClient,
+    DartQuotaExhausted,
+    FsDiv,
+    ReportCode,
+    Row,
+)
 from mystock.db.ingestion.dart.load import load_financials
 from mystock.db.ingestion.dart.reconcile import FinancialFreshnessFinding
 
@@ -158,7 +165,7 @@ def backfill_year(
     return result
 
 
-def _first_rcept_no(rows: list[dict]) -> str | None:
+def _first_rcept_no(rows: list[Row]) -> str | None:
     return rows[0].get("rcept_no") if rows else None
 
 
@@ -187,7 +194,12 @@ def refetch_stale(
                 progress(f"stopping: reached max_calls={max_calls}")
                 return result
             try:
-                envelope = client.fetch_financials(corp_code, bsns_year, reprt_code, fs_div)
+                envelope = client.fetch_financials(
+                    corp_code,
+                    bsns_year,
+                    cast(ReportCode, reprt_code),
+                    cast(FsDiv, fs_div),
+                )
             except DartQuotaExhausted:
                 result.quota_exhausted = True
                 progress("daily API quota exhausted - stopping (resumable tomorrow)")

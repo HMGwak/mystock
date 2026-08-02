@@ -91,7 +91,7 @@ def _quote() -> dict[str, str]:
     }
 
 
-def _build(l1b, l1a_path: Path) -> dict[str, list[tuple]]:
+def _build(l1b, l1a_path: Path) -> dict[str, list[tuple[object, ...]]]:
     derive_price(l1b, l1a_path)
     derive_corporation(l1b, l1a_path)
     derive_fiscal_calendar(l1b, l1a_path)

@@ -54,6 +54,6 @@ def read_rows(path: Path) -> list[Row]:
     return parse_rows(read_bytes(path))
 
 
-def read_payload(path: Path) -> dict:
+def read_payload(path: Path) -> dict[str, object]:
     """The whole decoded JSON object from a stored raw file."""
     return json.loads(read_bytes(path))

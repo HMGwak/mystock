@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import date
 from pathlib import Path
 
@@ -16,6 +17,8 @@ from mystock.db.ingestion.krx.client import (
     KrxAuthError,
     KrxClient,
     KrxError,
+    Market,
+    Row,
     params_for,
     parse_rows,
 )
@@ -49,7 +52,7 @@ ROW_A = {
 ROW_B = {**ROW_A, "ISU_CD": "060310", "ISU_NM": "3S", "SECT_TP_NM": "중견기업부"}
 
 
-def _body(rows: list[dict]) -> bytes:
+def _body(rows: list[Row]) -> bytes:
     return json.dumps({"OutBlock_1": rows}, ensure_ascii=False).encode()
 
 
@@ -60,7 +63,13 @@ def conn(tmp_path: Path):
     connection.close()
 
 
-def _load(conn, rows, day=DAY, market="KOSPI", raw_file=None):
+def _load(
+    conn: sqlite3.Connection,
+    rows: list[Row],
+    day: date = DAY,
+    market: Market = "KOSPI",
+    raw_file: Path | str | None = None,
+) -> tuple[int, int]:
     return load_day(
         conn,
         market=market,
@@ -211,7 +220,7 @@ def test_parse_rows_rejects_non_json() -> None:
 
 
 def test_client_sends_auth_header_and_basdd() -> None:
-    seen: dict[str, object] = {}
+    seen: dict[str, str | None] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["auth"] = request.headers.get("AUTH_KEY")
@@ -223,7 +232,9 @@ def test_client_sends_auth_header_and_basdd() -> None:
         response = client.fetch_day("KOSPI", DAY)
 
     assert seen["auth"] == "key"
-    assert seen["path"].endswith("sto/stk_bydd_trd")
+    path = seen["path"]
+    assert path is not None
+    assert path.endswith("sto/stk_bydd_trd")
     assert seen["basDd"] == "20260730"
     assert response.rows == [ROW_A]
     assert response.body == _body([ROW_A])

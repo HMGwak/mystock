@@ -54,7 +54,7 @@ def _databases(
     return source, target, source_path
 
 
-def _rows(conn: sqlite3.Connection) -> list[tuple]:
+def _rows(conn: sqlite3.Connection) -> list[tuple[object, ...]]:
     return [
         tuple(row)
         for row in conn.execute(
@@ -171,7 +171,7 @@ def test_corrected_annual_duplicate_does_not_change_classification(tmp_path: Pat
 
 
 def test_acc_mt_disagreement_produces_identical_output_and_preserves_source(tmp_path: Path) -> None:
-    outputs: list[list[tuple]] = []
+    outputs: list[list[tuple[object, ...]]] = []
     for directory, acc_mt in (("dec", "12"), ("march", "03")):
         source, target, source_path = _databases(tmp_path / directory, acc_mt)
         _filing(source, "c1", "nonsense", "annual", "11011", "사업보고서 (2025.12)")
