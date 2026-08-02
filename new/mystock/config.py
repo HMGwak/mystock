@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     data_root: Path = DEFAULT_DATA_ROOT
     layer1a_db: Path
     layer1b_db: Path
+    layer2a_db: Path
     raw_dir: Path
     krx_raw_dir: Path
     dart_raw_dir: Path
@@ -42,6 +43,7 @@ class Settings(BaseSettings):
         data_root = Path(values.get("data_root") or DEFAULT_DATA_ROOT)
         values.setdefault("layer1a_db", data_root / "db" / "layer1a.db")
         values.setdefault("layer1b_db", data_root / "db" / "layer1b.db")
+        values.setdefault("layer2a_db", data_root / "db" / "layer2a.db")
         raw_dir = Path(values.get("raw_dir") or data_root / "l1_raw")
         values.setdefault("raw_dir", raw_dir)
         # Same layout as the existing tree, so the 7,730 already-downloaded
