@@ -46,9 +46,9 @@ stage 작업지시, diff, 별도 handoff 문서는 혼선을 막기 위해 삭�
 | 계획 수정 | 완료 | `b385466` | 재무 최신성을 공시 목록이 아닌 재무 payload 기준으로 확정 |
 | A2. L1b 최신 재무 fact·총시총 | 완료 | `87fa7cc` | 최신 payload, provenance/quarantine, net income parent, 우선주 포함 시총 |
 | B. 3개 지표 probe | 완료 | `daa47ff` | 309 tests, 독립 리뷰·QA·사용자 승인 완료 |
-| C. L2a 기반 | 대기 | - | result/context/registry/runner/staging/publisher |
-| D. 3개 지표 전체 계산 | 대기 | - | 원자적 발행 |
-| E. 지표 확장 | 대기 | - | same-statement부터 순차 확장 |
+| C. L2a 기반 | 완료 | `6e46773` | 별도 L2a DB, result/registry/fingerprint/staging/publisher |
+| D. 3개 지표 전체 계산 | 완료 | `6e46773` | OPM·D/E·ROE 원자적 append-only 발행 |
+| E. 지표 확장 | 보류 | - | 지표별 입력·기간·단위·coverage 계약 보강 필요 |
 
 ## 4. A단계 확정 결과
 
@@ -182,6 +182,28 @@ same statement
 
 각 지표는 L1b 컬럼·커버리지·시간 의미·통화·단위·NULL/0/음수·stale fixture가
 증명된 뒤에만 추가한다. `free_cash_flow`와 Piotroski는 마지막에 검토한다.
+
+## 7.1 C/D 확정 결과
+
+- L2a는 L1b와 분리된 `data/db/layer2a.db`에 저장한다.
+- `l2_compute_run`, `l2_indicator_value`, `l2_blocked_report`는 append-only 이력이다.
+- TEMP staging을 검증한 뒤 `BEGIN IMMEDIATE` 한 transaction에서 run·값·차단 원장을
+  함께 발행한다. 실패하면 값과 차단 행은 0건이며 failed run만 별도 기록한다.
+- L1b는 read transaction snapshot으로만 읽으며 L1b/L2a 동일 물리 DB 경로를 거부한다.
+- Decimal은 canonical text로 저장하고 float 입력을 거부한다.
+- registry, L1b schema, 선택 입력 내용과 provenance fingerprint를 보존한다.
+- 동일 입력 재실행은 새 run으로 남지만 fingerprint가 동일하여 비교 가능하다.
+- 기존 비호환 L2a schema는 행 변경 전에 guard로 중단한다.
+- B단계의 OPM, D/E, ROE를 전체 runner에 연결했다.
+- 독립 reviewer가 content fingerprint, 동일 DB 경로, 기존 schema guard 결함 3건을
+  발견했고 동일 worker가 수정한 뒤 blocking/high/medium finding 0으로 재감사됐다.
+- 독립 tester 전체 QA와 루트 재검증이 통과했다.
+- `new/` 전체 pytest 317 passed, Ruff와 `git diff --check` clean.
+- 실제 API·ingestion·backfill 및 기존 실데이터 DB 쓰기는 수행하지 않았다.
+
+E단계는 범주와 순서만 있고 개별 지표의 L1b 입력·시간 의미·통화·단위·coverage
+계약이 아직 없다. 조용한 오답 방지 원칙에 따라 임의 확장하지 않고 계획 보강 전까지
+보류한다.
 
 ## 8. 중단 조건과 금지사항
 
