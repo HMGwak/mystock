@@ -7,6 +7,7 @@ It is the single source of truth for:
 - project layout, commands, and verification expectations
 - **data flow and layer boundaries** — the one-way `L1a -> L1b -> L2` rule, for both data and module imports
 - data and security constraints (API keys, raw-source preservation, `NULL` handling)
-- SQLite schema versioning rules
+- physical database schemas and candidate/cutover safety
 
-Authoritative system structure and layer definitions are in [docs/architecture.md](docs/architecture.md).
+Do not consult a separate architecture document; active structure and layer
+definitions are maintained directly in `AGENTS.md`.

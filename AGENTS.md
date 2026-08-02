@@ -1,86 +1,97 @@
 # mystock Contributor Guide
 
-## Project overview
+## Active project root and commands
 
-- `mystock` is a Python CLI that ingests DART financial statements and KRX OpenAPI market data into local SQLite, then computes indicators. Market data is KRX-only (no FinanceDataReader/FDR).
-- Use Python 3.12+ and `uv`. Package code lives in `src/mystock/`; tests live in `tests/`.
-- `uv run mystock ...` and `uv run python -m mystock ...` are equivalent entry points (`main.py` is deleted).
-
-## Common commands
+- `new/` is the only active code root for this remediation.
+- Use Python 3.12+ and `uv`.
 
 ```bash
+cd new
 uv sync
 uv run pytest
-uv run ruff check src tests
+uv run ruff check mystock tests
 uv run mystock --help
+uv run mystock l2a --help
 ```
 
-- Tests that call real external APIs are excluded by default. Run them only when needed, with `MYSTOCK_REAL=1` explicitly set.
-- Ingestion commands can consume API quota or make large numbers of remote calls. Do not run real ingestion or backfills unless the user asks for them.
+- `uv run mystock ...` is the supported CLI entrypoint.
+- Real external API tests remain opt-in with `MYSTOCK_REAL=1`.
+- Do not run real ingestion, refetch, or backfill unless explicitly requested.
 
-## Code structure and change principles
+## Physical data layers
 
-- `domain/`: identifiers and core data models. Keep it free of external I/O and SQLite dependencies.
-- `reference/`: canonical metrics dictionary (`canonical_metrics.json`) and sector classifications.
-- `db/ingestion/`: DART/KRX clients, raw-source preservation, collectors, and normalization.
-- `db/storage/`: SQLite database connections, paths, and DDL versioning (`schema.py`, `schema_versions/`).
-- `compute/`: indicator definitions, catalog, context, engine, account mapping, and pure formula functions.
-- `screening/`: universes, scorecards, and screening services.
-- `presentation/cli.py`: CLI argument parsing and user-facing output. Do not put domain rules in this layer.
-
-Refer to [docs/architecture.md](docs/architecture.md) for the authoritative system structure and layer definitions. Prefer small changes that preserve existing layer boundaries. When behavior changes, update the relevant unit or integration tests. For amounts and ratios, follow the existing `Decimal` and status conventions: `ok`, `missing`, `not_applicable`, and `invalid_input`.
-
-## Data flow and layer boundaries
-
-Detailed layer definitions, package architecture, and formula classifications are documented in [docs/architecture.md](docs/architecture.md).
-
-The pipeline is strictly directional:
+The pipeline and module import graph are strictly one-way:
 
 ```text
 External DART/KRX responses
-  -> L1a: collection history and immutable raw-source preservation
-  -> normalization
-  -> L1b: normalized, queryable financial and market facts
-  -> L2a/L2b: derived indicators
-  -> screening and exports
+  -> L1a preserved collection facts
+  -> L1b normalized report-grain facts
+  -> L2a atomic current indicator snapshot
 ```
 
-- **L1a** (`l1a_ingestion_run`, `l1a_raw_file`, `l1a_normalization_run`) stores collection and normalization provenance. It is not the direct input to indicator formulas.
-- **L1b** is the sole data input layer for calculation: corporations and profiles, filings, report periods, account values, market observations, and daily prices.
-- **L2a** (`--layer l2a`) is every first-order indicator derived from L1b facts (financial statements and valuation ratios).
-- **L2b** (`--layer l2b`) is reserved for second-order / non-L1b inputs (derivatives of L2 results, external series). Empty in v1.
-- L2 indicator `input_refs_json` records normalized L1b fact IDs, not L1a raw-file IDs. Do not make formulas depend on raw payload files; improve provenance links explicitly if raw-to-fact traceability is required.
+- Each layer has its own SQLite file under `DATA_ROOT/db/`:
+  `layer1a.db`, `layer1b.db`, and `layer2a.db`.
+- Candidate files are `layer1b.next.db` and `layer2a.next.db`.
+- Internal L1b/L2a table names are prefix-free. Layer identity comes from the
+  physical database boundary, not `l1b_` or `l2_` table prefixes.
+- L1a raw preservation records are append-only and never calculation inputs.
+- L1b is deterministically rebuildable from L1a without API calls.
+- L2a reads L1b through its dedicated read-only SQLite connection and never
+  reads L1a, raw files, or external APIs.
+- Lower layers must not import higher layers. Shared pure rules belong at or
+  below their lowest consumer.
 
-### The layer flow is one-way, for data and for code
+## Current schemas and behavior
 
-This applies to both the data pipeline and the module import graph. There are no exceptions.
+- L1b report identity is keyed by
+  `(corp_code, period_end, reprt_code)` in `fiscal_period`.
+- `fs_bs`, `fs_is`, and `fs_cf` preserve statement temporal bases and
+  currencies. Missing values remain `NULL`, never convenience zeroes.
+- `mystock/reference/indicator_map.json` is the sole indicator-definition
+  source. Python contains only the static executable formula whitelist.
+- Formula code accepts immutable typed quantities and is free of SQLite,
+  filesystem, network, environment, and clock access.
+- L2a contains only `indicator_value`, keyed by
+  `(corp_code, period_end, reprt_code, indicator_code)`.
+- An L2a run calculates in memory, then atomically inserts, updates, preserves,
+  and deletes rows so the table exactly matches the current report/indicator
+  universe. It does not preserve append-only run history.
+- Status values are `ok`, `missing`, `not_applicable`, and `invalid_input`.
+  Percentages are stored at display scale with explicit unit and canonical
+  formula-input JSON.
 
-- **L2 reads L1b only.** A calculation never queries L1a and never re-reads a raw payload. If a value L2 needs is not in L1b, the fix is to derive it into L1b first (`L1a -> L1b -> L2`), never to reach past L1b.
-- **Imports point downward only.** A lower layer must not import from a higher one: L1a code must not import L1b or L2 modules, and L1b code must not import L2 modules. A reverse import is a design error, not a shortcut — fix the placement, do not add an indirection to hide it.
-- **Shared logic lives at or below its lowest consumer.** When two layers need the same pure rule (fiscal-period math, report identity, numeric parsing), it belongs in the lower layer's package — or a layer-neutral module beneath both — and the higher layer imports it. Never place it in the higher layer and import upward.
-- **Layer-neutral means genuinely neutral**: pure functions with no SQLite, filesystem, network, environment, or clock access. If a shared module needs any of those, it is not neutral and does not belong below the layers.
-- The same direction governs derived state: L1b is rebuildable from L1a alone, and L2 is rebuildable from L1b alone. A rebuild must never require re-fetching from an external API.
+## Code layout
+
+- `new/mystock/domain/`: pure identifiers and typed values.
+- `new/mystock/reference/`: canonical metric and indicator JSON definitions.
+- `new/mystock/db/ingestion/`: L1a DART/KRX collection and preservation.
+- `new/mystock/db/derive/`: deterministic L1a-to-L1b derivation.
+- `new/mystock/db/storage/`: SQLite connections and physical schemas.
+- `new/mystock/l2a/`: read-only loading, pure calculation, reconciliation,
+  candidate building, and compact reports.
+- `new/mystock/presentation/cli.py`: CLI parsing and concise operator output;
+  domain rules do not belong here.
+- `new/tests/`: deterministic unit, integration, architecture, and CLI tests.
 
 ## Data and security constraints
 
-- Read API keys only from `.env`: `DART_API_KEY` and `KRX_API_KEY` (required for market ingest). Never print, log, persist, fixture, or commit keys.
-- Canonical metric codes live in `src/mystock/reference/canonical_metrics.json` (not `mapping.db`).
-- Respect `DATA_ROOT` and individual path overrides. The default data root is `data/`.
-- L1 raw source files are append-only preservation records. Do not modify or delete existing raw files.
-- Compute and screening runs are historical records. Publish a new run instead of editing an existing result in place.
-- Preserve missing market and financial data as `NULL`/status; do not fill it with zero for convenience.
+- Read `DART_API_KEY` and `KRX_API_KEY` only from `.env`.
+- Never print, log, persist, fixture, or commit API keys.
+- Respect `DATA_ROOT` and its derived paths.
+- Never modify or delete preserved L1 raw files.
+- Never fill missing financial or market facts with zero.
+- Candidate builds refuse overwrite and clean partial DB/WAL/SHM artifacts.
+- Live database cutover requires separate explicit approval. Until then, do
+  not move, replace, or modify active DB files for remediation QA.
 
-## SQLite migrations
+## Verification and change discipline
 
-- For schema changes, add the next sequential `NNNN_description.sql` file in `src/mystock/db/storage/schema_versions/`.
-- Apply with `apply_schema(conn)`. This is **DDL versioning**, not data merge between databases.
-- Never edit a schema file that may already have been applied. The runner verifies SHA-256 checksums and will reject modified files.
-- Keep table prefixes consistent: `l1a_` for raw ingestion, `l1b_` for normalized facts, `l2_` for derived results, and `meta_` for metadata.
-- When changing schema or persistence behavior, test both new-database and existing-database migration paths.
-
-## Verification expectations
-
-- Run relevant tests before and after code changes; when practical, run the full `uv run pytest` and `uv run ruff check src tests` checks.
-- Prefer fixed fixtures in `tests/fixtures/raw/` over network access to keep tests reproducible.
-- Treat pre-existing working-tree changes as user-owned. Do not revert or reformat files outside the requested scope.
-
+- Behavior changes require a failing test before production edits.
+- Run targeted tests while implementing, then the full test and Ruff suites.
+- For schema/persistence changes, test fresh, incompatible-existing,
+  read-only, rollback, and deterministic rerun paths.
+- Manually exercise matching surfaces: CLI help, success, bad input, candidate
+  overwrite refusal, compact report contents, and cleanup.
+- Treat pre-existing working-tree changes as user-owned. Do not revert or
+  reformat files outside the requested scope.
+- Do not create commits unless explicitly authorized.

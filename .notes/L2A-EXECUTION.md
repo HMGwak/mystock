@@ -6,9 +6,15 @@
 
 현행 코드: `new/` (`src/mystock/`은 폐기 경로)
 
-이 문서는 L2a 작업의 유일한 계획·결과·인수인계 SSOT다. 과거 계획, 리뷰 원문,
-stage 작업지시, diff, 별도 handoff 문서는 혼선을 막기 위해 삭제했다. 과거 tracked
-문서는 Git 이력에서 복구할 수 있다.
+> **Superseded historical baseline.** 이 문서의 append-only C/D 결과는
+> 2026-08 L2a remediation 이전 상태를 기록한 과거 자료다. 현재 계약, 실행 순서,
+> 검증 게이트의 SSOT는
+> [L2A-REMEDIATION-PLAN.md](L2A-REMEDIATION-PLAN.md)와
+> [L2A-REMEDIATION-DECISIONS.md](L2A-REMEDIATION-DECISIONS.md)다.
+> 이 문서의 run-history/staging/publisher 지시는 다시 구현하지 않는다.
+
+과거 계획, 리뷰 원문, stage 작업지시, diff, 별도 handoff 문서는 혼선을 막기 위해
+삭제했다. 과거 tracked 문서는 Git 이력에서 복구할 수 있다.
 
 ## 1. 상위 계약
 
