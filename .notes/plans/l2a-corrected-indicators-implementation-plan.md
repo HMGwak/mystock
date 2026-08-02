@@ -1,4 +1,4 @@
-# L2a 지표 계산 실행계획 (v4)
+# L2a 지표 계산 실행계획 (v5)
 
 작성일: 2026-08-02
 대상: `new/mystock/`
@@ -8,6 +8,8 @@ v1→v2: 사용자 결정 4건, Codex·Z.ai·Grok 3자 리뷰, 27개 conflict �
 v2→v3: 결산월 달력(L1b 갭필링) 설계 확정, 0단계 구현 결과 반영, 문서 정리
 v3→v4: 비재무 정정을 재무 최신성에서 제외하는 원천증거 기반 정책 확정,
 A단계 완료 결과 및 A2 선행 수집 계약 반영
+v4→v5: 별도 원문 parser 설계를 폐기하고, 수집 완료된 재무 API payload 자체를
+재무 최신성의 권위 있는 입력으로 확정
 
 리뷰 원문은 `.notes/review-{codex,zai}.md`에 보존.
 
@@ -327,41 +329,35 @@ CELL_INCONSISTENT    -- 결산월 후보가 셀 내 일부 공시를 설명하�
 
 ### 3.3 최신 재무 정정본 판정
 
-보고서 정체성 키: `(corp_code, bsns_year, reprt_code)`
+보고서 정체성 키: `(corp_code, bsns_year, reprt_code)`.
+`dart_filing.rcept_dt/rcept_no` 정렬은 공시 이력 표시와 정체성 감사에만 사용하고,
+재무 payload 선택에는 사용하지 않는다. `rcept_no[:8]`을 날짜로 해석하지 않는다
+(238건 반례). 분류 불가 공시는 조용히 제외하지 않고 정체성 차단 원장에 기록한다.
 
-최신 접수 선택:
+정정 접두사(기재정정·첨부정정·첨부추가·정정명령부과)와 `dart_filing`의 최신
+접수번호는 **재무 최신성 판정 근거가 아니다.** 임원·주소·문구 변경 같은 비재무
+정정을 재무 head로 취급하면 정상 재무제표를 과잉 차단한다.
+
+재무 최신성의 권위 있는 입력은 이미 수집한 `fnlttSinglAcntAll` 응답이다.
 
 ```text
-ORDER BY validated rcept_dt DESC, rcept_no DESC
+재무 조회 키 = (corp_code, bsns_year, reprt_code, fs_div)
+최신 시도 = fetch.fetched_at DESC, fetch.id DESC 중 API 성공 응답
+재무 head receipt = 최신 성공 payload의 dart_financial_row.rcept_no
 ```
 
-- `rcept_dt`는 `YYYYMMDD` 형식이어야 한다.
-- `rcept_no`는 **같은 접수일 내 순서 구분에만** 사용한다.
-- `rcept_no[:8]`을 날짜로 해석하지 않는다 (238건 반례).
-- 분류 불가 행은 조용히 제외하지 않고 차단 원장에 기록한다.
+- `dart_filing`에 더 늦은 정정 접수가 있어도 재무 payload의 `rcept_no`가 그대로면
+  재무 head를 전진시키지 않는다.
+- 재조회 후 payload의 `rcept_no`가 바뀌었을 때만 재무 정정으로 취급한다.
+- 최신 성공 payload가 0행·불완전·접수번호 혼합이면 명시적으로 차단한다.
+- CFS/OFS는 보고서 단위로 선택하며, 선택된 BS/IS/CF의 접수번호가 같아야 한다.
+- `MAX(fetch_id)`를 전체 이력에서 무조건 고르는 것이 아니라 조회 키별 최신 성공
+  payload를 선택하고 그 payload의 완전성을 검증한다.
+- 선택 근거는 `fetch_id`, raw file, payload receipt, fetched_at, API status와 함께
+  L1b provenance에 보존한다.
 
-정정 접두사(기재정정·첨부정정·첨부추가·정정명령부과)는 **재무 영향
-판정 근거가 아니다.** 임원·주소·문구 변경 같은 비재무 정정을 재무 최신성
-head로 취급하면 정상 재무제표를 과잉 차단한다.
-
-정정 체인의 각 접수는 L1a에 보존된 정정공시 원문의 `정정 대상·사유·사항`
-증거로 다음 중 하나로 물질화한다.
-
-| 판정 | 최소 증거 | 재무 최신성 처리 |
-|---|---|---|
-| `financial` | 정정 원문이 재무제표·주석·감사의견 등 재무 범위 변경을 명시하거나, 해당 접수번호의 재무 API 행이 존재 | head 후보로 전진; 완전한 payload가 없으면 `blocked_missing_payload` |
-| `non_financial` | 정정 원문이 임원·주소·오탈·기타 비재무 범위만 변경했음을 구체적으로 명시 | 재무 head를 전진시키지 않음 |
-| `unproven` | 위 두 판정을 하기에 원천 증거가 부족 | 추정 금지; `freshness_unproven` 차단 |
-
-재무 API의 0행, 이전 접수번호 반환, 또는 `rm`의 정정 표시는 **비재무 증거가
-아니다.** 이는 API 인덱싱 지연·연결 누락·주석/감사의견 변경과도 구분할 수 없다.
-
-L1a는 원문과 파싱 출처를 불변 보존하고, L1b는 접수별 `classification`,
-`evidence_refs_json`, `policy_version`, `unblock_condition_json`을 보존한다. 모든 공식 판정은
-동일한 L1a에서 결정적으로 재구축되어야 한다.
-
-이 필터는 **L1b 재무 fact 발행 게이트**에 있다. L2a→L2b에서 늦게 필터하지
-않는다. L2는 증명된 L1b만 읽는다.
+이 선택은 **L1b 재무 fact 발행 게이트**에서 한 번 수행한다. L2a→L2b에서 늦게
+필터하지 않으며 L2는 증명된 L1b만 읽는다. 별도 정정 원문 parser는 만들지 않는다.
 
 ### 3.4 quarantine 원장 — 현상보존 금지
 
@@ -825,37 +821,16 @@ account-map version/hash, freshness-gate version, identity detector version,
 **중단 조건**: 위 수치가 재현되지 않거나 §1.3 유형으로 설명되지 않는 새 패턴 발견 시
 추정하지 않고 즉시 보고.
 
-### A2a단계 — 정정 범위 원천 증거 보존 (L1a)
-
-구현:
-- DART 정정공시 원문에서 `정정 대상·사유·사항` 구조를 수집하고 raw 원문을
-  append-only로 보존한다.
-- 원문 파싱 결과는 원문 위치·해시·parser version과 함께 L1a에 보존한다.
-- 기존 `fetch` 행의 시각·상태·행 수·raw 경로를 조회 증거로 재사용한다.
-  별도 query-log를 신설하지 않는다.
-- 수집과 판정을 분리한다. L1a build는 원문을 보존하고, L1b build는 API 호출 없이
-  이 증거만 소비한다.
-
-검증:
-- fixture: 임원 변경, 주소 변경, 오탈 정정, 재무제표 수정, 주석 수정,
-  감사의견 수정, 복합 정정, 파싱 불가.
-- 동일 raw 입력의 재실행 해시가 동일하고 API 호출이 없다.
-- 실제 수집·백필은 별도 명시 승인 없이 실행하지 않는다.
-
-**중단 조건**: 정정 원문에 변경 범위 증거가 없거나, 구조가 복수 해석을 허용하는
-실제 형식이 발견되면 임의 분류하지 않고 `unproven`으로 보존·보고한다.
-
-### A2b단계 — L1b current fact 최신성 수정
+### A2단계 — L1b current fact 최신성 수정
 
 구현:
 - `filing.py`가 `domain.periodic_report_identity`와 달력 사용
   (기존 `client.classify_periodic_report`의 03/09 고정 규칙 제거)
 - `accounts.py`가 `MAX(fetch_id)`만으로 current fact를 결정하지 않음
-- §3.3의 원천 증거로 정정 접수를 `financial | non_financial | unproven`으로 판정
-- `non_financial`은 재무 head를 전진시키지 않고, `financial`의 최신 proven receipt
-  payload만 BS/IS/CF로 발행
-- `financial`이며 payload 미확인은 `blocked_missing_payload`, 원천 증거 부족은
-  `freshness_unproven`으로 차단 원장에 기록
+- §3.3의 조회 키별 최신 성공 재무 payload를 선택하고 그 payload의 `rcept_no`를
+  재무 head로 사용
+- `dart_filing`의 더 늦은 비재무 정정은 재무 head를 전진시키거나 차단하지 않음
+- 최신 성공 payload가 0행·불완전·혼합이면 차단 원장에 기록
 - **선택된 보고서의 모든 statement가 동일 접수번호**인지 검증
   (현재는 statement 내부만 검사)
 - `net_income_parent` 컬럼 파생 (§1.5)
@@ -872,10 +847,8 @@ account-map version/hash, freshness-gate version, identity detector version,
 | `test_dart_filings_reconcile.py` 관련 3개 | 새 감사 테스트로 이관 |
 | `test_l1b_accounts_integration.py:79` | `has_later_correction` 참조 제거 |
 
-**중단 조건**: `financial`로 증명된 최신 correction payload와 원문 숫자의 연결을
-증명할 수 없는 새 패턴, CFS/OFS가 보고서 단위로 선택되지 않는 사례,
-statement별 접수번호가 다른 실제 사례. `non_financial`이 증명된 접수는 재무 payload
-미존재를 이유로 차단하지 않는다.
+**중단 조건**: 동일 조회 키의 최신 성공 payload 내부에 복수 접수번호가 있는 새 패턴,
+CFS/OFS가 보고서 단위로 선택되지 않는 사례, statement별 접수번호가 다른 실제 사례.
 
 ### B단계 — 소규모 probe (published 테이블 미생성)
 
@@ -934,8 +907,8 @@ gross/net 의미를 먼저 고정한다. Piotroski는 마지막에 검토한다.
 
 - 오래된 재무값을 최신 정정값처럼 사용
 - 정정 유형만 보고 숫자가 변하지 않았다고 추정
-- 재무 API 0행·이전 접수번호 반환·`rm` 표시만으로 비재무 정정이라고 판정
-- 임원·주소 등 비재무 정정을 재무 최신성 head로 취급
+- `dart_filing`의 최신 접수번호를 재무 최신성 head로 취급
+- 재무 API가 반환한 이전 접수번호를 낡았다고 간주하고 공시 목록 정정으로 덮어쓰기
 - L2a→L2b에서 정정 범위를 늦게 필터링
 - `MAX(fetch_id)`를 최신 정정본으로 간주
 - 접수번호 앞자리에서 접수일 추정
@@ -964,9 +937,9 @@ gross/net 의미를 먼저 고정한다. Piotroski는 마지막에 검토한다.
 
 - 결산월이 `(회사, 회계연도)` grain으로 증명되어 L1b에 물질화된다.
 - L1b current FS 행은 최신 proven receipt payload만 포함한다.
-- 재무 최신성 head는 재무 영향이 원천 증거로 증명된 정정만 전진한다.
-- 증명된 비재무 정정은 이전 proven 재무 payload의 발행을 막지 않는다.
-- 정정 범위를 증명할 수 없으면 `freshness_unproven`으로 명시적 차단한다.
+- 재무 최신성 head는 조회 키별 최신 성공 재무 payload의 접수번호로 결정된다.
+- 공시 목록의 더 늦은 비재무 정정은 이전 proven 재무 payload의 발행을 막지 않는다.
+- 최신 성공 payload가 불완전하거나 접수번호가 혼합되면 명시적으로 차단한다.
 - 최신값을 증명하지 못한 보고서는 명시적으로 차단된다.
 - 정정 전 값으로 계산된 L2a 행이 없다.
 - probe 3개 지표와 모든 실패 시나리오가 통과한다.
@@ -1029,8 +1002,7 @@ baseline을 anomaly fingerprint로 고정 / `trade_date < available_at` /
 0단계 domain 패키지          ✅ 완료 (5d5337d)
 → A단계 결산월 달력·정체성 감사 ✅ 완료 (8c0332c)
 → 결과 검토
-→ A2a단계 정정 범위 원천 증거 보존 (L1a)   ← 현재
-→ A2b단계 L1b 재무 최신성 수정 + net_income_parent + market_cap
+→ A2단계 L1b 재무 최신성 수정 + net_income_parent + market_cap   ← 현재
 → B단계 3개 지표 probe
 → 사용자 결과 확인
 → C/D단계 L2a 기반 및 전체 계산
