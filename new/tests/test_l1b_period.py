@@ -5,7 +5,7 @@ from datetime import date
 
 import pytest
 
-from mystock.db.derive.period import period_end, period_months, period_start
+from mystock.domain.period import period_end, period_months, period_start
 
 
 @pytest.mark.parametrize("fiscal_month", range(1, 13))

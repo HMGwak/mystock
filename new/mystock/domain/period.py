@@ -58,3 +58,4 @@ def period_start(end: date, months: int | None) -> date | None:
     zero_based = end.year * 12 + end.month - 1 - (months - 1)
     year, month0 = divmod(zero_based, 12)
     return date(year, month0 + 1, 1)
+

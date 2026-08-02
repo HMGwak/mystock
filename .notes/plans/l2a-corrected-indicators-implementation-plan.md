@@ -200,23 +200,86 @@ identity_reason         TEXT     -- reason_code (아래)
 
 `identity_reason` 값:
 
+A단계(여러 공시를 가로질러 판정, `l1b_dart_filing` grain):
+
 ```text
 ACC_MT_MISMATCH      -- acc_mt와 사업보고서 suffix 결산월이 다름
 FISCAL_CHANGE        -- 사업보고서 결산월이 기간별로 바뀜
 API_YEAR_MISMATCH    -- 공시명 연도와 재무행 bsns_year 불일치 (코스나인 유형)
-UNMAPPED_SUFFIX      -- 정기보고서 suffix 패턴 미매칭
 RECEIPT_INVALID      -- rcept_dt 형식 위반
+NO_FISCAL_EVIDENCE   -- 사업보고서가 없어 결산월을 증명할 수 없음
 ```
+
+0단계(`domain.periodic_report_identity`, 공시 1건 순수 판정):
+
+```text
+UNMAPPED_SUFFIX        -- 정기보고서 이름 형식이 아님 (월 범위 위반 포함)
+PERIOD_MONTH_CONFLICT  -- suffix 월이 결산월 기준 기대 월과 다름
+QUARTER_MONTH_CONFLICT -- 분기보고서인데 결산월+3/+9 어느 쪽도 아님
+INVALID_FISCAL_MONTH   -- fiscal_month가 1..12 정수가 아님
+```
+
+**두 집합은 grain이 다르다.** 0단계 순수 함수는 공시 1건만 보므로 A단계 코드를
+만들 수 없고, 그 반대도 아니다. 모듈 docstring에 자신이 내는 코드 집합을 명시한다.
 
 ### 3.3 정체성 판정 규칙
 
+v1은 분기보고서 규칙만 적어 **사업·반기의 월 검증을 빠뜨렸다.** 그 결과 0단계
+구현이 `ACC_MT_MISMATCH`를 원리적으로 탐지할 수 없었다. 규칙을 전 종류로 확장한다.
+
 ```text
-사업보고서 → 11011
-반기보고서 → 11012
-분기보고서의 월 = identity_fiscal_month + 3 (mod 12) → 11013
-분기보고서의 월 = identity_fiscal_month + 9 (mod 12) → 11014
-그 외 → conflict, 절대 가까운 분기로 보정하지 않음
+사업보고서 → 11011,  suffix_month == identity_fiscal_month           이어야 함
+반기보고서 → 11012,  suffix_month == identity_fiscal_month + 6 (mod 12) 이어야 함
+분기보고서 → 11013,  suffix_month == identity_fiscal_month + 3 (mod 12)
+           또는 11014,  suffix_month == identity_fiscal_month + 9 (mod 12)
 ```
+
+**모든 종류에 대해** 다음을 강제한다. 오프셋 산술을 중복 구현하지 않고
+`domain/period.py`의 `period_end`를 재사용해 두 곳의 결과가 어긋날 수 없게 한다.
+
+```python
+period_end(suffix_year, reprt_code, fiscal_month).month == int(suffix_month)
+```
+
+불일치 시 `PERIOD_MONTH_CONFLICT`. 분기보고서에서 두 후보 모두 실패하면 더 구체적인
+`QUARTER_MONTH_CONFLICT`. **가까운 분기로 보정하지 않고, 실패를 `None`으로 삼키지 않는다.**
+
+실측 근거 — 전체 정기공시를 `acc_mt` 기준 오프셋으로 집계한 분포:
+
+| 보고서 | +0 | +3 | +6 | +9 |
+|---|---:|---:|---:|---:|
+| 사업보고서 (14,538) | **99.1%** | 0.2% | 0.6% | 0.2% |
+| 반기보고서 (8,833) | 0.1% | 0.8% | **98.3%** | 0.8% |
+| 분기보고서 (19,964) | 0.1% | **57.1%** | 0.1% | **42.8%** |
+
+잔여분(사업 +6이 91건 등)이 §1.3의 31개 이상치다. **사업·반기 월 검증이 바로
+그 탐지 메커니즘이다.**
+
+### 3.3.1 이 판정은 "증명된 결산월"을 전제한다
+
+월 검증을 전 종류에 넣어도 **분기보고서의 1Q/3Q 역전은 막지 못한다.** 실증
+(만호제강 `00120872`, `acc_mt=12`이나 실제 결산월 6):
+
+| 입력 | `fiscal_month=6` (참) | `fiscal_month=12` (acc_mt) | DART 실제 |
+|---|---|---|---|
+| `분기보고서 (2025.09)` | 11013 | **11014** | **11013** |
+| `분기보고서 (2026.03)` | 11014 | **11013** | **11014** |
+
+틀린 결산월에서도 `+9 mod 12`가 우연히 맞아떨어져 **conflict 없이 답이 뒤집힌다.**
+예외도 경고도 없는 확신에 찬 오답이며, `missing`보다 위험하다.
+
+따라서 계약을 못박는다:
+
+> `resolve_identity`의 `fiscal_month`는 **증명된** 결산월이어야 한다.
+> `dart_company.acc_mt`를 그대로 넘기는 것은 금지다.
+
+A단계 유도 순서:
+
+1. 회사별 **사업보고서 suffix 월**로 `identity_fiscal_month` 후보를 만든다
+2. `acc_mt`와 다르면 `ACC_MT_MISMATCH`로 기록 (차단하되 suffix를 신뢰)
+3. 사업보고서 suffix 월이 기간별로 복수면 `FISCAL_CHANGE`, 구간별로 분리
+4. 사업보고서가 없어 후보를 만들 수 없으면 해당 회사 전체를 차단한다 —
+   `acc_mt`로 대체하지 않는다
 
 최신 접수 선택:
 

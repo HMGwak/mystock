@@ -1,0 +1,419 @@
+diff --git a/new/mystock/db/derive/accounts.py b/new/mystock/db/derive/accounts.py
+index c5ee466..d304e35 100644
+--- a/new/mystock/db/derive/accounts.py
++++ b/new/mystock/db/derive/accounts.py
+@@ -15,7 +15,7 @@ from pathlib import Path
+ from typing import Any
+ 
+ from mystock.db.derive import attached_layer1a
+-from mystock.db.derive.period import period_end, period_months, period_start
++from mystock.domain.period import period_end, period_months, period_start
+ 
+ _ROOT = Path(__file__).resolve().parents[2]
+ _MAP_PATH = _ROOT / "reference" / "account_map.json"
+diff --git a/new/mystock/domain/__init__.py b/new/mystock/domain/__init__.py
+new file mode 100644
+index 0000000..fafe2fc
+--- /dev/null
++++ b/new/mystock/domain/__init__.py
+@@ -0,0 +1,2 @@
++"""Pure domain rules shared by the financial data pipeline."""
++
+diff --git a/new/mystock/domain/amounts.py b/new/mystock/domain/amounts.py
+new file mode 100644
+index 0000000..cb44845
+--- /dev/null
++++ b/new/mystock/domain/amounts.py
+@@ -0,0 +1,49 @@
++"""Strict parsing for numeric financial amounts."""
++
++from __future__ import annotations
++
++from datetime import date, datetime
++from decimal import Decimal, InvalidOperation
++
++
++def _invalid(value: object, reason: str) -> ValueError:
++    return ValueError(f"invalid amount ({reason}): {value!r}")
++
++
++def parse_amount(value: int | str | Decimal) -> Decimal:
++    """Parse an integer, Decimal, or numeric string as a finite Decimal.
++
++    Commas are ignored and parenthesized values are treated as negative.
++    Floating-point values and date-like values are deliberately not coerced.
++    """
++    if value is None:
++        raise _invalid(value, "None is not allowed")
++    if isinstance(value, bool):
++        raise _invalid(value, "bool is not allowed")
++    if isinstance(value, float):
++        raise _invalid(value, "float is not allowed")
++    if isinstance(value, (date, datetime)):
++        raise _invalid(value, "date/datetime is not allowed")
++
++    if isinstance(value, int):
++        return Decimal(value)
++    if isinstance(value, Decimal):
++        if not value.is_finite():
++            raise _invalid(value, "NaN and Infinity are not allowed")
++        return value
++    if not isinstance(value, str):
++        raise _invalid(value, "expected int, str, or Decimal")
++
++    text = value.strip().replace(",", "")
++    if not text:
++        raise _invalid(value, "empty text is not allowed")
++    if text.startswith("(") and text.endswith(")"):
++        text = "-" + text[1:-1]
++    try:
++        number = Decimal(text)
++    except InvalidOperation:
++        raise _invalid(value, "not a numeric string") from None
++    if not number.is_finite():
++        raise _invalid(value, "NaN and Infinity are not allowed")
++    return number
++
+diff --git a/new/mystock/db/derive/period.py b/new/mystock/domain/period.py
+similarity index 99%
+rename from new/mystock/db/derive/period.py
+rename to new/mystock/domain/period.py
+index f35b146..7634c37 100644
+--- a/new/mystock/db/derive/period.py
++++ b/new/mystock/domain/period.py
+@@ -58,3 +58,4 @@ def period_start(end: date, months: int | None) -> date | None:
+     zero_based = end.year * 12 + end.month - 1 - (months - 1)
+     year, month0 = divmod(zero_based, 12)
+     return date(year, month0 + 1, 1)
++
+diff --git a/new/mystock/domain/periodic_report_identity.py b/new/mystock/domain/periodic_report_identity.py
+new file mode 100644
+index 0000000..8808d35
+--- /dev/null
++++ b/new/mystock/domain/periodic_report_identity.py
+@@ -0,0 +1,111 @@
++"""Pure report-name normalization and fiscal-period identity resolution."""
++
++from __future__ import annotations
++
++import re
++from dataclasses import dataclass
++
++from mystock.domain.period import period_end
++
++UNMAPPED_SUFFIX = "UNMAPPED_SUFFIX"
++QUARTER_MONTH_CONFLICT = "QUARTER_MONTH_CONFLICT"
++INVALID_FISCAL_MONTH = "INVALID_FISCAL_MONTH"
++
++AMENDMENT_PREFIXES = ("기재정정", "첨부정정", "첨부추가", "정정명령부과")
++_AMENDMENT_PREFIX_RE = re.compile(r"^\[(" + "|".join(AMENDMENT_PREFIXES) + r")\]\s*")
++_PERIODIC_REPORT_RE = re.compile(r"^(사업보고서|반기보고서|분기보고서)\((\d{4})\.(\d{2})\)")
++
++
++@dataclass(frozen=True)
++class ReportIdentity:
++    """The normalized identity of one periodic report."""
++
++    bsns_year: str
++    reprt_code: str
++    report_kind: str
++    suffix_year: str
++    suffix_month: str
++
++
++@dataclass(frozen=True)
++class IdentityConflict:
++    """A report identity that cannot be proven from its name and fiscal month."""
++
++    reason_code: str
++    detail: str
++
++
++def normalize_report_name(report_nm: str) -> tuple[str, bool]:
++    """Strip stacked amendment prefixes and whitespace from a report name."""
++    name = report_nm.strip()
++    had_prefix = False
++    while True:
++        match = _AMENDMENT_PREFIX_RE.match(name)
++        if match is None:
++            break
++        had_prefix = True
++        name = name[match.end() :].strip()
++    return "".join(name.split()), had_prefix
++
++
++def correction_kind(report_nm: str) -> str | None:
++    """Return the first recognized amendment prefix, if present."""
++    match = _AMENDMENT_PREFIX_RE.match(report_nm.strip())
++    return match.group(1) if match is not None else None
++
++
++def _conflict(reason_code: str, detail: str) -> IdentityConflict:
++    return IdentityConflict(reason_code=reason_code, detail=detail)
++
++
++def resolve_identity(
++    *,
++    report_nm: str,
++    fiscal_month: int,
++) -> ReportIdentity | IdentityConflict:
++    """Resolve a periodic report to its DART report code without guessing."""
++    if (
++        not isinstance(fiscal_month, int)
++        or isinstance(fiscal_month, bool)
++        or not 1 <= fiscal_month <= 12
++    ):
++        return _conflict(
++            INVALID_FISCAL_MONTH,
++            f"fiscal_month must be an integer in 1..12: {fiscal_month!r}",
++        )
++
++    canonical, _ = normalize_report_name(report_nm)
++    match = _PERIODIC_REPORT_RE.match(canonical)
++    if match is None:
++        return _conflict(
++            UNMAPPED_SUFFIX,
++            f"report name does not match a periodic report suffix: {report_nm!r}",
++        )
++
++    report_kind, suffix_year, suffix_month = match.groups()
++    if report_kind == "사업보고서":
++        reprt_code = "11011"
++    elif report_kind == "반기보고서":
++        reprt_code = "11012"
++    else:
++        suffix_value = int(suffix_month)
++        reprt_code = None
++        for candidate in ("11013", "11014"):
++            if period_end(suffix_year, candidate, fiscal_month).month == suffix_value:
++                reprt_code = candidate
++                break
++        if reprt_code is None:
++            return _conflict(
++                QUARTER_MONTH_CONFLICT,
++                "quarter report suffix month does not match fiscal month + 3 or + 9: "
++                f"suffix_month={suffix_month!r}, fiscal_month={fiscal_month!r}",
++            )
++
++    return ReportIdentity(
++        bsns_year=suffix_year,
++        reprt_code=reprt_code,
++        report_kind=report_kind,
++        suffix_year=suffix_year,
++        suffix_month=suffix_month,
++    )
++
+diff --git a/new/tests/test_domain_amounts.py b/new/tests/test_domain_amounts.py
+new file mode 100644
+index 0000000..4830c44
+--- /dev/null
++++ b/new/tests/test_domain_amounts.py
+@@ -0,0 +1,41 @@
++from datetime import date, datetime
++from decimal import Decimal
++
++import pytest
++
++from mystock.domain.amounts import parse_amount
++
++
++@pytest.mark.parametrize(
++    ("value", "expected"),
++    [
++        (1234, Decimal("1234")),
++        (Decimal("12.50"), Decimal("12.50")),
++        ("1,234.50", Decimal("1234.50")),
++        ("(1,234)", Decimal("-1234")),
++    ],
++)
++def test_parse_amount_accepts_supported_values(value: object, expected: Decimal) -> None:
++    assert parse_amount(value) == expected
++
++
++@pytest.mark.parametrize(
++    "value",
++    [None, "", "   ", True, False, 1.25, float("nan"), float("inf"), Decimal("NaN")],
++)
++def test_parse_amount_rejects_invalid_values(value: object) -> None:
++    with pytest.raises(ValueError, match="invalid amount"):
++        parse_amount(value)  # type: ignore[arg-type]
++
++
++@pytest.mark.parametrize("value", [date(2025, 1, 1), datetime(2025, 1, 1)])
++def test_parse_amount_rejects_dates(value: date | datetime) -> None:
++    with pytest.raises(ValueError, match="date/datetime"):
++        parse_amount(value)  # type: ignore[arg-type]
++
++
++@pytest.mark.parametrize("value", ["1,2x", "abc", "(1,234", "-"])
++def test_parse_amount_rejects_non_numeric_text(value: str) -> None:
++    with pytest.raises(ValueError, match="invalid amount"):
++        parse_amount(value)
++
+diff --git a/new/tests/test_domain_purity_contract.py b/new/tests/test_domain_purity_contract.py
+new file mode 100644
+index 0000000..b4d5417
+--- /dev/null
++++ b/new/tests/test_domain_purity_contract.py
+@@ -0,0 +1,41 @@
++import ast
++from pathlib import Path
++
++DOMAIN_ROOT = Path(__file__).parents[1] / "mystock" / "domain"
++FORBIDDEN_MODULES = {
++    "sqlite3",
++    "pathlib",
++    "httpx",
++    "requests",
++    "urllib",
++    "os",
++    "time",
++    "importlib",
++}
++
++
++def _is_forbidden_module(module: str) -> bool:
++    return module in FORBIDDEN_MODULES or module.startswith(("mystock.db", "mystock.l2a"))
++
++
++def test_domain_modules_are_pure() -> None:
++    violations: list[str] = []
++    for path in sorted(DOMAIN_ROOT.glob("*.py")):
++        tree = ast.parse(path.read_text(), filename=str(path))
++        for node in ast.walk(tree):
++            if isinstance(node, ast.Import):
++                for alias in node.names:
++                    if _is_forbidden_module(alias.name):
++                        violations.append(f"{path.name}:{node.lineno}: import {alias.name}")
++            elif isinstance(node, ast.ImportFrom) and _is_forbidden_module(node.module or ""):
++                violations.append(f"{path.name}:{node.lineno}: from {node.module} import ...")
++            elif isinstance(node, ast.Call):
++                if isinstance(node.func, ast.Name) and node.func.id == "open":
++                    violations.append(f"{path.name}:{node.lineno}: open()")
++                if isinstance(node.func, ast.Attribute) and node.func.attr == "connect":
++                    violations.append(f"{path.name}:{node.lineno}: .connect()")
++                if isinstance(node.func, ast.Attribute):
++                    dotted = ast.unparse(node.func)
++                    if dotted in {"datetime.now", "date.today", "time.time"}:
++                        violations.append(f"{path.name}:{node.lineno}: {dotted}()")
++    assert violations == []
+diff --git a/new/tests/test_domain_report_identity.py b/new/tests/test_domain_report_identity.py
+new file mode 100644
+index 0000000..8a95227
+--- /dev/null
++++ b/new/tests/test_domain_report_identity.py
+@@ -0,0 +1,101 @@
++import pytest
++
++from mystock.domain.periodic_report_identity import (
++    INVALID_FISCAL_MONTH,
++    QUARTER_MONTH_CONFLICT,
++    UNMAPPED_SUFFIX,
++    IdentityConflict,
++    ReportIdentity,
++    correction_kind,
++    normalize_report_name,
++    resolve_identity,
++)
++
++
++@pytest.mark.parametrize("fiscal_month", range(1, 13))
++@pytest.mark.parametrize(
++    ("report_kind", "suffix_offset", "expected_code"),
++    [
++        ("사업보고서", 0, "11011"),
++        ("반기보고서", 0, "11012"),
++        ("분기보고서", 3, "11013"),
++        ("분기보고서", 9, "11014"),
++    ],
++)
++def test_all_fiscal_months_and_periodic_report_kinds(
++    fiscal_month: int, report_kind: str, suffix_offset: int, expected_code: str
++) -> None:
++    suffix_month = ((fiscal_month - 1 + suffix_offset) % 12) + 1
++    result = resolve_identity(
++        report_nm=f"{report_kind} (2025.{suffix_month:02d})",
++        fiscal_month=fiscal_month,
++    )
++    assert result == ReportIdentity(
++        bsns_year="2025",
++        reprt_code=expected_code,
++        report_kind=report_kind,
++        suffix_year="2025",
++        suffix_month=f"{suffix_month:02d}",
++    )
++
++
++@pytest.mark.parametrize(
++    ("report_nm", "fiscal_month", "expected_code"),
++    [
++        # 만호제강 (00120872), actual fiscal month 6.
++        ("사업보고서 (2025.06)", 6, "11011"),
++        # 메이슨캐피탈 (00136101), actual fiscal month 3.
++        ("사업보고서 (2026.03)", 3, "11011"),
++        ("분기보고서 (2025.09)", 6, "11013"),
++        ("분기보고서 (2026.03)", 6, "11014"),
++        ("분기보고서 (2025.09)", 12, "11014"),
++    ],
++)
++def test_verified_non_december_examples(
++    report_nm: str, fiscal_month: int, expected_code: str
++) -> None:
++    result = resolve_identity(report_nm=report_nm, fiscal_month=fiscal_month)
++    assert isinstance(result, ReportIdentity)
++    assert result.reprt_code == expected_code
++
++
++def test_correction_prefixes_are_normalized_and_classified() -> None:
++    canonical, had_prefix = normalize_report_name("[기재정정] 사업보고서 (2024.12)")
++    assert canonical == "사업보고서(2024.12)"
++    assert had_prefix is True
++    assert correction_kind("[기재정정] 사업보고서 (2024.12)") == "기재정정"
++    assert correction_kind("[첨부정정][기재정정] 사업보고서 (2024.12)") == "첨부정정"
++    result = resolve_identity(
++        report_nm="[기재정정] 사업보고서 (2024.12)", fiscal_month=12
++    )
++    assert isinstance(result, ReportIdentity)
++    assert result.reprt_code == "11011"
++
++
++def test_double_correction_has_same_canonical_name() -> None:
++    one, _ = normalize_report_name("[기재정정] 사업보고서 (2024.12)")
++    two, _ = normalize_report_name("[기재정정][첨부정정] 사업보고서 (2024.12)")
++    assert one == two
++
++
++def test_unmapped_suffix_is_an_explicit_conflict() -> None:
++    result = resolve_identity(report_nm="주요사항보고서 (2025.12)", fiscal_month=12)
++    assert result == IdentityConflict(
++        reason_code=UNMAPPED_SUFFIX,
++        detail="report name does not match a periodic report suffix: '주요사항보고서 (2025.12)'",
++    )
++
++
++@pytest.mark.parametrize("fiscal_month", [0, 13, True, "12"])
++def test_invalid_fiscal_month_is_an_explicit_conflict(fiscal_month: object) -> None:
++    result = resolve_identity(
++        report_nm="사업보고서 (2025.12)", fiscal_month=fiscal_month  # type: ignore[arg-type]
++    )
++    assert isinstance(result, IdentityConflict)
++    assert result.reason_code == INVALID_FISCAL_MONTH
++
++
++def test_quarter_month_conflict_is_not_silently_corrected() -> None:
++    result = resolve_identity(report_nm="분기보고서 (2025.05)", fiscal_month=12)
++    assert isinstance(result, IdentityConflict)
++    assert result.reason_code == QUARTER_MONTH_CONFLICT
+diff --git a/new/tests/test_l1b_period.py b/new/tests/test_l1b_period.py
+index 3b4a477..254c8a8 100644
+--- a/new/tests/test_l1b_period.py
++++ b/new/tests/test_l1b_period.py
+@@ -5,7 +5,7 @@ from datetime import date
+ 
+ import pytest
+ 
+-from mystock.db.derive.period import period_end, period_months, period_start
++from mystock.domain.period import period_end, period_months, period_start
+ 
+ 
+ @pytest.mark.parametrize("fiscal_month", range(1, 13))
