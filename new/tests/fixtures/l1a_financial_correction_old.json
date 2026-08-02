@@ -1,0 +1,12 @@
+{
+  "status": "000",
+  "message": "fixture original financial payload",
+  "list": [
+    {"rcept_no": "original", "reprt_code": "11011", "bsns_year": "2025", "corp_code": "c1", "sj_div": "BS", "account_id": "ifrs-full_Liabilities", "thstrm_amount": "50", "currency": "KRW"},
+    {"rcept_no": "original", "reprt_code": "11011", "bsns_year": "2025", "corp_code": "c1", "sj_div": "BS", "account_id": "ifrs-full_Equity", "thstrm_amount": "100", "currency": "KRW"},
+    {"rcept_no": "original", "reprt_code": "11011", "bsns_year": "2025", "corp_code": "c1", "sj_div": "IS", "account_id": "dart_OperatingIncomeLoss", "thstrm_amount": "10", "currency": "KRW"},
+    {"rcept_no": "original", "reprt_code": "11011", "bsns_year": "2025", "corp_code": "c1", "sj_div": "IS", "account_id": "ifrs-full_Revenue", "thstrm_amount": "100", "currency": "KRW"},
+    {"rcept_no": "original", "reprt_code": "11011", "bsns_year": "2025", "corp_code": "c1", "sj_div": "IS", "account_id": "ifrs-full_ProfitLoss", "thstrm_amount": "15", "currency": "KRW"},
+    {"rcept_no": "original", "reprt_code": "11011", "bsns_year": "2025", "corp_code": "c1", "sj_div": "IS", "account_id": "ifrs-full_ProfitLossAttributableToOwnersOfParent", "thstrm_amount": "15", "currency": "KRW"}
+  ]
+}

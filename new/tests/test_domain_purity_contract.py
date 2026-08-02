@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 DOMAIN_ROOT = Path(__file__).parents[1] / "mystock" / "domain"
+FORMULA_ROOT = Path(__file__).parents[1] / "mystock" / "l2a" / "formulas"
 FORBIDDEN_MODULES = {
     "sqlite3",
     "pathlib",
@@ -48,6 +49,14 @@ def _find_violations(tree: ast.AST, filename: str = "<source>") -> list[str]:
 def test_domain_modules_are_pure() -> None:
     violations: list[str] = []
     for path in sorted(DOMAIN_ROOT.glob("*.py")):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        violations.extend(_find_violations(tree, path.name))
+    assert violations == []
+
+
+def test_l2a_formula_modules_are_pure() -> None:
+    violations: list[str] = []
+    for path in sorted(FORMULA_ROOT.glob("*.py")):
         tree = ast.parse(path.read_text(), filename=str(path))
         violations.extend(_find_violations(tree, path.name))
     assert violations == []
