@@ -11,7 +11,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from mystock.db.derive import attached_layer1a
+from mystock.db.derive import attached_layer1a, l1b_write_transaction
 
 _UPSERT_SQL = """
 INSERT INTO l1b_krx_price_daily (
@@ -52,10 +52,15 @@ ON CONFLICT (stock_code, trade_date) DO UPDATE SET
 """
 
 
-def derive_price(l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str) -> int:
+def derive_price(
+    l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str, *, commit: bool = True
+) -> int:
     """Rebuild l1b_krx_price_daily from layer1a.db. Idempotent - rerunning
     overwrites each (stock_code, trade_date) with the same values. Returns
     the number of rows inserted or updated."""
-    with attached_layer1a(l1b_conn, layer1a_db_path), l1b_conn:
+    with (
+        attached_layer1a(l1b_conn, layer1a_db_path),
+        l1b_write_transaction(l1b_conn, commit=commit),
+    ):
         l1b_conn.execute(_UPSERT_SQL)
         return l1b_conn.execute("SELECT changes()").fetchone()[0]

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from mystock.db.derive import attached_layer1a
+from mystock.db.derive import attached_layer1a, l1b_write_transaction
 from mystock.db.derive.fiscal_calendar import (
     CalendarDecision,
     CellFiling,
@@ -224,9 +224,7 @@ def _write_quarantine(
     rows = _quarantine_rows(analysis)
     actual_calendar = {
         (row["corp_code"], row["bsns_year"])
-        for row in conn.execute(
-            "SELECT corp_code, bsns_year FROM l1b_dart_fiscal_calendar"
-        )
+        for row in conn.execute("SELECT corp_code, bsns_year FROM l1b_dart_fiscal_calendar")
     }
     expected_calendar = set(analysis.accepted)
     if actual_calendar != expected_calendar:
@@ -258,8 +256,7 @@ def _write_quarantine(
     ).fetchone()[0]
     if mismatch:
         raise RuntimeError(
-            "identity quarantine disagrees with l1b_dart_fiscal_calendar: "
-            f"{mismatch} row(s)"
+            f"identity quarantine disagrees with l1b_dart_fiscal_calendar: {mismatch} row(s)"
         )
     by_reason = dict(sorted(Counter(row[9] for row in rows).items()))
     return IdentityAuditResult(
@@ -272,9 +269,12 @@ def _write_quarantine(
 
 
 def derive_identity_audit(
-    l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str
+    l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str, *, commit: bool = True
 ) -> IdentityAuditResult:
     """Rebuild the A-stage quarantine ledger from read-only attached L1a."""
-    with attached_layer1a(l1b_conn, layer1a_db_path), l1b_conn:
+    with (
+        attached_layer1a(l1b_conn, layer1a_db_path),
+        l1b_write_transaction(l1b_conn, commit=commit),
+    ):
         analysis = _analyze_attached(l1b_conn)
         return _write_quarantine(l1b_conn, analysis)

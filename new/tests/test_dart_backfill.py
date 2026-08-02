@@ -15,7 +15,7 @@ from mystock.db.ingestion.dart.backfill import (
     refetch_stale,
 )
 from mystock.db.ingestion.dart.client import DartClient
-from mystock.db.ingestion.dart.reconcile import StaleFinancial
+from mystock.db.ingestion.dart.reconcile import FinancialFreshnessFinding
 from mystock.db.storage.connection import open_layer1a
 
 CORP_A = "00100258"  # never has data, both CFS/OFS always 013
@@ -84,8 +84,12 @@ def test_cfs_and_ofs_both_no_data_in_one_run(conn, tmp_path: Path) -> None:
 
     with DartClient("key", transport=httpx.MockTransport(handler)) as client:
         result = backfill_year(
-            conn, client, tmp_path / "raw", tmp_path,
-            bsns_year="2025", report_codes=("11012",),
+            conn,
+            client,
+            tmp_path / "raw",
+            tmp_path,
+            bsns_year="2025",
+            report_codes=("11012",),
         )
     assert calls == ["CFS", "OFS"]  # both tried in this one call to backfill_year
     assert result.calls_made == 2
@@ -102,8 +106,12 @@ def test_cfs_no_data_then_ofs_has_data_same_run(conn, tmp_path: Path) -> None:
 
     with DartClient("key", transport=httpx.MockTransport(handler)) as client:
         result = backfill_year(
-            conn, client, tmp_path / "raw", tmp_path,
-            bsns_year="2025", report_codes=("11012",),
+            conn,
+            client,
+            tmp_path / "raw",
+            tmp_path,
+            bsns_year="2025",
+            report_codes=("11012",),
         )
     assert result.calls_made == 2  # CFS then OFS, both in this run
     assert result.reports_filled == 1
@@ -119,8 +127,12 @@ def test_cfs_has_data_never_tries_ofs(conn, tmp_path: Path) -> None:
 
     with DartClient("key", transport=httpx.MockTransport(handler)) as client:
         backfill_year(
-            conn, client, tmp_path / "raw", tmp_path,
-            bsns_year="2025", report_codes=("11012",),
+            conn,
+            client,
+            tmp_path / "raw",
+            tmp_path,
+            bsns_year="2025",
+            report_codes=("11012",),
         )
     assert calls == ["CFS"]  # never mixes CFS+OFS for one report
 
@@ -137,8 +149,12 @@ def test_already_have_data_skips_without_any_call(conn, tmp_path: Path) -> None:
     conn.commit()
     with DartClient("key", transport=httpx.MockTransport(handler)) as client:
         result = backfill_year(
-            conn, client, tmp_path / "raw", tmp_path,
-            bsns_year="2025", report_codes=("11012",),
+            conn,
+            client,
+            tmp_path / "raw",
+            tmp_path,
+            bsns_year="2025",
+            report_codes=("11012",),
         )
     assert result.calls_made == 0
     assert result.combos_skipped_have_data == 1
@@ -149,7 +165,7 @@ def test_resume_across_runs_only_tries_what_is_left(conn, tmp_path: Path) -> Non
     conn.execute(
         "INSERT INTO fetch (source, endpoint, params_json, fetched_at, api_status, row_count)"
         " VALUES ('dart', 'fnlttSinglAcntAll.json',"
-        " '{\"corp_code\":\"" + CORP_A + "\",\"bsns_year\":\"2025\",\"reprt_code\":\"11012\","
+        ' \'{"corp_code":"' + CORP_A + '","bsns_year":"2025","reprt_code":"11012",'
         '"fs_div":"CFS"}\', "2026-01-01T00:00:00Z", "013", 0)'
     )
     conn.commit()
@@ -163,15 +179,17 @@ def test_resume_across_runs_only_tries_what_is_left(conn, tmp_path: Path) -> Non
 
     with DartClient("key", transport=httpx.MockTransport(handler)) as client:
         backfill_year(
-            conn, client, tmp_path / "raw", tmp_path,
-            bsns_year="2025", report_codes=("11012",),
+            conn,
+            client,
+            tmp_path / "raw",
+            tmp_path,
+            bsns_year="2025",
+            report_codes=("11012",),
         )
     assert calls == ["OFS"]  # CFS not re-tried
 
 
-def test_refetch_stale_bypasses_has_report_and_attempted_fs_divs(
-    conn, tmp_path: Path
-) -> None:
+def test_refetch_stale_bypasses_has_report_and_attempted_fs_divs(conn, tmp_path: Path) -> None:
     """A combo backfill_year would skip forever must still get refetched."""
     conn.execute(
         "INSERT INTO dart_financial_row (fetch_id, response_pos, fs_div, corp_code,"
@@ -181,7 +199,7 @@ def test_refetch_stale_bypasses_has_report_and_attempted_fs_divs(
     conn.execute(
         "INSERT INTO fetch (source, endpoint, params_json, fetched_at, api_status, row_count)"
         " VALUES ('dart', 'fnlttSinglAcntAll.json',"
-        " '{\"corp_code\":\"" + CORP_A + "\",\"bsns_year\":\"2025\",\"reprt_code\":\"11012\","
+        ' \'{"corp_code":"' + CORP_A + '","bsns_year":"2025","reprt_code":"11012",'
         '"fs_div":"CFS"}\', "2026-01-01T00:00:00Z", "000", 1)'
     )
     conn.commit()
@@ -195,15 +213,42 @@ def test_refetch_stale_bypasses_has_report_and_attempted_fs_divs(
         return httpx.Response(200, content=_envelope("000", [_account_row(CORP_A)]))
 
     stale = (
-        StaleFinancial(
-            corp_code=CORP_A, bsns_year="2025", reprt_code="11012",
-            latest_rcept_no="new", latest_rcept_dt="20260601",
-            captured_rcept_nos=("old",),
+        FinancialFreshnessFinding(
+            corp_code=CORP_A,
+            bsns_year="2025",
+            reprt_code="11012",
+            fs_div="CFS",
+            fetch_id=1,
+            reason_code="EMPTY_SUCCESS_PAYLOAD",
         ),
     )
     with DartClient("key", transport=httpx.MockTransport(handler)) as client:
         result = refetch_stale(conn, client, tmp_path / "raw", tmp_path, stale=stale)
     assert calls == ["CFS"]  # made the call despite has_report/attempted_fs_divs saying no
+    assert result.calls_made == 1
+    assert result.reports_filled == 1
+
+
+def test_refetch_stale_uses_the_finding_fs_div_only(conn, tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.params["fs_div"])
+        return httpx.Response(200, content=_envelope("000", [_account_row(CORP_A)]))
+
+    stale = (
+        FinancialFreshnessFinding(
+            corp_code=CORP_A,
+            bsns_year="2025",
+            reprt_code="11012",
+            fs_div="OFS",
+            fetch_id=1,
+            reason_code="EMPTY_SUCCESS_PAYLOAD",
+        ),
+    )
+    with DartClient("key", transport=httpx.MockTransport(handler)) as client:
+        result = refetch_stale(conn, client, tmp_path / "raw", tmp_path, stale=stale)
+    assert calls == ["OFS"]
     assert result.calls_made == 1
     assert result.reports_filled == 1
 
@@ -220,7 +265,12 @@ def test_max_calls_stops_mid_backfill(conn, tmp_path: Path) -> None:
 
     with DartClient("key", transport=httpx.MockTransport(handler)) as client:
         result = backfill_year(
-            conn, client, tmp_path / "raw", tmp_path,
-            bsns_year="2025", report_codes=("11011", "11012"), max_calls=1,
+            conn,
+            client,
+            tmp_path / "raw",
+            tmp_path,
+            bsns_year="2025",
+            report_codes=("11011", "11012"),
+            max_calls=1,
         )
     assert result.calls_made == 1

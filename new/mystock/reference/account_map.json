@@ -1,5 +1,5 @@
 {
-  "version": "1",
+  "version": "2",
   "columns": {
     "total_assets": {"statement": "BS", "name_ko": "자산총계", "account_ids": ["ifrs-full_Assets"]},
     "total_liabilities": {"statement": "BS", "name_ko": "부채총계", "account_ids": ["ifrs-full_Liabilities"]},
@@ -18,8 +18,6 @@
     "revenue": {"statement": "IS", "name_ko": "매출액", "account_ids": ["ifrs-full_Revenue"]},
     "finance_income": {"statement": "IS", "name_ko": "금융수익", "account_ids": ["ifrs-full_FinanceIncome"]},
     "finance_costs": {"statement": "IS", "name_ko": "금융비용", "account_ids": ["ifrs-full_FinanceCosts"]},
-    "eps_basic": {"statement": "IS", "name_ko": "기본주당이익", "account_ids": ["ifrs-full_BasicEarningsLossPerShare"]},
-    "eps_diluted": {"statement": "IS", "name_ko": "희석주당이익", "account_ids": ["ifrs-full_DilutedEarningsLossPerShare"]},
     "cost_of_sales": {"statement": "IS", "name_ko": "매출원가", "account_ids": ["ifrs-full_CostOfSales"]},
     "gross_profit": {"statement": "IS", "name_ko": "매출총이익", "account_ids": ["ifrs-full_GrossProfit"]},
     "sga": {"statement": "IS", "name_ko": "판매비와관리비", "account_ids": ["dart_TotalSellingGeneralAdministrativeExpenses", "ifrs-full_SellingGeneralAndAdministrativeExpense"]},

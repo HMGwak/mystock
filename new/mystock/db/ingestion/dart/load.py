@@ -283,8 +283,9 @@ def load_financials(
     fetched_at: str | None = None,
     http_status: int | None = None,
     raw_file: str | None = None,
+    resume_existing_raw: bool = True,
 ) -> tuple[int, int]:
-    """Insert a new fetch row, UNLESS ``raw_file`` is already loaded.
+    """Insert one financial fetch attempt and its response rows.
 
     Two different questions get two different answers here:
     - "Can calling the API again for the same params return different
@@ -296,14 +297,15 @@ def load_financials(
       (e.g. replaying the bulk `--fresh` reload) must be a no-op. That is
       what the ``raw_file`` lookup below guards.
 
-    A live call that gets a genuinely new response writes a new raw file
-    (its name embeds rcept_no once known - see raw.py), so it naturally
-    clears this check and appends, exactly as intended.
+    ``resume_existing_raw`` is for offline raw-file reload: it skips a raw
+    path already normalized.  Live callers must set it false, because every
+    API response is a query attempt even when it references an already
+    preserved byte-identical raw payload.
 
     Returns (fetch_id, rows_written). ``rows_written`` is 0 on a resume-skip.
     """
     with conn:
-        if raw_file is not None:
+        if resume_existing_raw and raw_file is not None:
             existing = conn.execute(
                 "SELECT id FROM fetch WHERE source='dart'"
                 " AND endpoint='fnlttSinglAcntAll.json' AND raw_file = ?",

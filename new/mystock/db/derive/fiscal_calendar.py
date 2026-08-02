@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from mystock.db.derive import attached_layer1a
+from mystock.db.derive import attached_layer1a, l1b_write_transaction
 from mystock.domain.period import annual_period_months, period_end, period_start
 from mystock.domain.periodic_report_identity import (
     ReportIdentity,
@@ -220,9 +220,7 @@ def _analyze_attached(conn: sqlite3.Connection) -> FiscalCalendarAnalysis:
         # Retain the existing accepted-history consistency check, but never
         # let it bypass an unresolved immediately preceding year.
         prior = (
-            _prior_accepted(accepted, corp_code, bsns_year)
-            if immediate_prior is not None
-            else []
+            _prior_accepted(accepted, corp_code, bsns_year) if immediate_prior is not None else []
         )
         prior_month = prior[-1].fiscal_month if prior else None
 
@@ -249,11 +247,7 @@ def _analyze_attached(conn: sqlite3.Connection) -> FiscalCalendarAnalysis:
                 )
                 verified = len(filings)
             else:
-                reason = (
-                    "CELL_INCONSISTENT"
-                    if validation.code_failures
-                    else "API_YEAR_MISMATCH"
-                )
+                reason = "CELL_INCONSISTENT" if validation.code_failures else "API_YEAR_MISMATCH"
         else:
             if not prior:
                 reason = "NO_FISCAL_EVIDENCE"
@@ -366,10 +360,13 @@ def _write_calendar(conn: sqlite3.Connection, analysis: FiscalCalendarAnalysis) 
 
 
 def derive_fiscal_calendar(
-    l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str
+    l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str, *, commit: bool = True
 ) -> FiscalCalendarResult:
     """Rebuild the proven fiscal calendar from read-only attached L1a data."""
-    with attached_layer1a(l1b_conn, layer1a_db_path), l1b_conn:
+    with (
+        attached_layer1a(l1b_conn, layer1a_db_path),
+        l1b_write_transaction(l1b_conn, commit=commit),
+    ):
         analysis = _analyze_attached(l1b_conn)
         confirmed = _write_calendar(l1b_conn, analysis)
         annual = sum(d.source == "annual_report" for d in analysis.decisions.values())

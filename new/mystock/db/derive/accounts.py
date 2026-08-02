@@ -1,8 +1,9 @@
-"""Derive wide L1b financial statements from L1a account rows.
+"""Derive current L1b financial facts from proven, successful L1a payloads.
 
-Only ``account_id`` participates in mapping.  The first ID in
-``account_map.json`` wins; equal-priority rows with different values are
-recorded in ``mapping_conflicts_json`` instead of being silently overwritten.
+Freshness is intentionally defined by ``fnlttSinglAcntAll`` fetch history,
+not by the newer of two filing-list receipts.  For each request key the most
+recent successful payload is selected by ``fetched_at DESC, id DESC``.  Its
+own rows must prove one complete receipt before any L1b fact is emitted.
 """
 
 from __future__ import annotations
@@ -10,27 +11,88 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from mystock.db.derive import attached_layer1a
+from mystock.db.derive import attached_layer1a, l1b_write_transaction
+from mystock.db.storage.connection import assert_layer1b_a2_schema
 from mystock.domain.period import period_end, period_months, period_start
 
 _ROOT = Path(__file__).resolve().parents[2]
 _MAP_PATH = _ROOT / "reference" / "account_map.json"
-
+_DETECTOR_VERSION = "a2-financial-freshness-v1"
 _BS_COLUMNS = (
-    "total_assets", "total_liabilities", "total_equity", "current_assets",
-    "current_liabilities", "non_current_assets", "non_current_liabilities",
-    "inventories", "trade_receivables",
+    "total_assets",
+    "total_liabilities",
+    "total_equity",
+    "current_assets",
+    "current_liabilities",
+    "non_current_assets",
+    "non_current_liabilities",
+    "inventories",
+    "trade_receivables",
 )
 _IS_COLUMNS = (
-    "profit_before_tax", "net_income", "income_tax_expense", "operating_profit",
-    "comprehensive_income", "revenue", "finance_income", "finance_costs",
-    "eps_basic", "eps_diluted", "cost_of_sales", "gross_profit", "sga",
+    "profit_before_tax",
+    "net_income",
+    "income_tax_expense",
+    "operating_profit",
+    "comprehensive_income",
+    "revenue",
+    "finance_income",
+    "finance_costs",
+    "cost_of_sales",
+    "gross_profit",
+    "sga",
 )
 _CF_COLUMNS = ("cfo", "cfi", "cff", "cash_begin", "cash_end", "capex")
+_STATEMENTS = {"BS", "IS", "CIS", "CF"}
+_PAYLOAD_ROW_FIELDS = (
+    "response_pos",
+    "fs_div",
+    "rcept_no",
+    "reprt_code",
+    "bsns_year",
+    "corp_code",
+    "sj_div",
+    "sj_nm",
+    "account_id",
+    "account_nm",
+    "account_detail",
+    "thstrm_nm",
+    "thstrm_amount",
+    "thstrm_add_amount",
+    "frmtrm_nm",
+    "frmtrm_amount",
+    "frmtrm_add_amount",
+    "frmtrm_q_nm",
+    "frmtrm_q_amount",
+    "bfefrmtrm_nm",
+    "bfefrmtrm_amount",
+    "ord",
+    "currency",
+)
+
+
+@dataclass(frozen=True)
+class Payload:
+    corp_code: str
+    bsns_year: str
+    reprt_code: str
+    fs_div: str
+    fetch_id: int
+    fetched_at: str
+    raw_file: str | None
+    http_status: int | None
+    api_status: str | None
+    api_message: str | None
+    row_count: int
+    rows: tuple[sqlite3.Row, ...]
+    payload_sha256: str | None
+
+
 def _load_map(path: Path = _MAP_PATH) -> tuple[dict[str, Any], str, str]:
     raw = path.read_bytes()
     obj = json.loads(raw)
@@ -44,7 +106,7 @@ def _load_map(path: Path = _MAP_PATH) -> tuple[dict[str, Any], str, str]:
     return obj, version, hashlib.sha256(raw).hexdigest()
 
 
-def _amount(value: str | None, *, decimal: bool = False) -> int | float | None:
+def _amount(value: str | None) -> int | None:
     if value is None:
         return None
     text = str(value).strip().replace(",", "")
@@ -56,17 +118,9 @@ def _amount(value: str | None, *, decimal: bool = False) -> int | float | None:
         number = Decimal(text)
     except InvalidOperation:
         raise ValueError(f"invalid numeric amount: {value!r}") from None
-    if decimal:
-        return float(number)
     if number != number.to_integral_value():
         raise ValueError(f"fractional amount is not valid for integer field: {value!r}")
     return int(number)
-
-
-def _iso_date(value: str | None) -> str | None:
-    if value and len(value) == 8 and value.isdigit():
-        return f"{value[:4]}-{value[4:6]}-{value[6:8]}"
-    return value or None
 
 
 def _ord(row: sqlite3.Row) -> tuple[int, int]:
@@ -80,15 +134,11 @@ def _mapped(
     rows: list[sqlite3.Row], name: str, spec: dict[str, Any]
 ) -> tuple[Any, str | None, list[Any]]:
     ids = [
-        str(value)
-        for value in spec["account_ids"]
-        if value and value != "-표준계정코드 미사용-"
+        str(value) for value in spec["account_ids"] if value and value != "-표준계정코드 미사용-"
     ]
     candidates = [row for row in rows if row["account_id"] in ids]
     if not candidates:
         return None, None, []
-    # account-ID priority is authoritative; IS is preferred over CIS only as a
-    # deterministic tie-break when both divisions expose the same ID.
     candidates.sort(
         key=lambda row: (
             ids.index(row["account_id"]),
@@ -98,155 +148,358 @@ def _mapped(
         )
     )
     first = candidates[0]
-    decimal = name in {"eps_basic", "eps_diluted"}
     try:
-        value = _amount(first["thstrm_amount"], decimal=decimal)
+        value = _amount(first["thstrm_amount"])
     except ValueError as exc:
         raise ValueError(
             "invalid thstrm_amount for "
             f"account_id={first['account_id']!r}, corp_code={first['corp_code']!r}, "
             f"bsns_year={first['bsns_year']!r}, reprt_code={first['reprt_code']!r}"
         ) from exc
-    same_priority = [r for r in candidates if r["account_id"] == first["account_id"]]
-    values = []
+    same_priority = [row for row in candidates if row["account_id"] == first["account_id"]]
+    values: list[Any] = []
     for row in same_priority:
-        try:
-            parsed = _amount(row["thstrm_amount"], decimal=decimal)
-        except ValueError as exc:
-            raise ValueError(
-                "invalid thstrm_amount for "
-                f"account_id={row['account_id']!r}, corp_code={row['corp_code']!r}, "
-                f"bsns_year={row['bsns_year']!r}, reprt_code={row['reprt_code']!r}"
-            ) from exc
+        parsed = _amount(row["thstrm_amount"])
         if parsed not in values:
             values.append(parsed)
-    conflict = values if len(values) > 1 else []
-    return value, first["sj_div"], conflict
+    return value, first["sj_div"], values if len(values) > 1 else []
 
 
-def _available_metadata(conn: sqlite3.Connection) -> dict[str, tuple[str | None, int]]:
-    rows = conn.execute(
-        "SELECT rcept_no, corp_code, bsns_year, reprt_code, rcept_date, "
-        "is_correction FROM l1b_dart_filing"
+def _fingerprint(rows: tuple[sqlite3.Row, ...]) -> str:
+    """Hash canonical financial-row content, excluding fetch-local metadata."""
+    normalized = [
+        {field: row[field] for field in _PAYLOAD_ROW_FIELDS}
+        for row in sorted(rows, key=lambda row: int(row["response_pos"]))
+    ]
+    canonical = json.dumps(
+        normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _successful_payloads(conn: sqlite3.Connection) -> list[Payload]:
+    """Return every successful payload, ordered for deterministic selection.
+
+    ``api_status='000'`` is the DART success contract.  Live collection
+    records HTTP 200; fixtures and historical reloads predate that field, so
+    NULL remains accepted rather than inventing a failed HTTP result.
+    """
+    fetches = conn.execute(
+        """
+        SELECT id, params_json, fetched_at, raw_file, http_status, api_status,
+               api_message, row_count
+        FROM l1a.fetch
+        WHERE source = 'dart' AND endpoint = 'fnlttSinglAcntAll.json'
+          AND api_status = '000' AND (http_status IS NULL OR http_status = 200)
+        ORDER BY fetched_at DESC, id DESC
+        """
     ).fetchall()
-    grouped: dict[tuple[str, str, str], list[sqlite3.Row]] = {}
-    for row in rows:
-        grouped.setdefault((row["corp_code"], row["bsns_year"], row["reprt_code"]), []).append(row)
-    out: dict[str, tuple[str | None, int]] = {}
-    for group in grouped.values():
-        corrections = [r for r in group if r["is_correction"]]
-        for row in group:
-            available = row["rcept_date"]
-            later = any(
-                (c["rcept_date"], c["rcept_no"]) > (available, row["rcept_no"])
-                for c in corrections
-                if c["rcept_date"] is not None and available is not None
+    payloads: list[Payload] = []
+    for fetch in fetches:
+        try:
+            params = json.loads(fetch["params_json"])
+            key = tuple(
+                str(params[field]) for field in ("corp_code", "bsns_year", "reprt_code", "fs_div")
             )
-            out[row["rcept_no"]] = (available, int(later))
-    return out
+        except (TypeError, KeyError, json.JSONDecodeError):
+            continue
+        if key[3] not in {"CFS", "OFS"}:
+            continue
+        rows = tuple(
+            conn.execute(
+                "SELECT * FROM l1a.dart_financial_row WHERE fetch_id = ? ORDER BY response_pos",
+                (fetch["id"],),
+            ).fetchall()
+        )
+        payloads.append(
+            Payload(
+                *key,
+                fetch_id=int(fetch["id"]),
+                fetched_at=str(fetch["fetched_at"]),
+                raw_file=fetch["raw_file"],
+                http_status=fetch["http_status"],
+                api_status=fetch["api_status"],
+                api_message=fetch["api_message"],
+                row_count=int(fetch["row_count"]),
+                rows=rows,
+                payload_sha256=_fingerprint(rows),
+            )
+        )
+    return sorted(
+        payloads,
+        key=lambda item: (
+            item.corp_code,
+            item.bsns_year,
+            item.reprt_code,
+            item.fs_div,
+            item.fetched_at,
+            item.fetch_id,
+        ),
+    )
+
+
+def _latest_payloads(successful: list[Payload]) -> list[Payload]:
+    """Select one latest successful payload per request key."""
+    selected: dict[tuple[str, str, str, str], Payload] = {}
+    for payload in sorted(
+        successful, key=lambda item: (item.fetched_at, item.fetch_id), reverse=True
+    ):
+        selected.setdefault(
+            (payload.corp_code, payload.bsns_year, payload.reprt_code, payload.fs_div), payload
+        )
+    return [selected[key] for key in sorted(selected)]
+
+
+def _single_receipt(payload: Payload) -> str | None:
+    receipts = {str(row["rcept_no"]).strip() for row in payload.rows if row["rcept_no"]}
+    missing_receipt = any(
+        not row["rcept_no"] or not str(row["rcept_no"]).strip() for row in payload.rows
+    )
+    if len(receipts) != 1 or missing_receipt:
+        return None
+    return next(iter(receipts))
+
+
+def _same_receipt_conflicts(
+    successful: list[Payload],
+) -> dict[tuple[str, str, str, str], list[Payload]]:
+    """Return request keys with divergent content for one payload receipt."""
+    grouped: dict[tuple[str, str, str, str, str], list[Payload]] = {}
+    for payload in successful:
+        receipt = _single_receipt(payload)
+        if receipt is not None:
+            grouped.setdefault(
+                (payload.corp_code, payload.bsns_year, payload.reprt_code, payload.fs_div, receipt),
+                [],
+            ).append(payload)
+    conflicts: dict[tuple[str, str, str, str], list[Payload]] = {}
+    for group_key, payloads in grouped.items():
+        if len({payload.payload_sha256 for payload in payloads}) > 1:
+            conflicts.setdefault(group_key[:4], []).extend(payloads)
+    return conflicts
+
+
+def _failed_only_payloads(
+    conn: sqlite3.Connection, successful: set[tuple[str, str, str, str]]
+) -> list[Payload]:
+    """Return the newest attempt for keys that have never succeeded."""
+    rows = conn.execute(
+        """
+        SELECT id, params_json, fetched_at, raw_file, http_status, api_status,
+               api_message, row_count
+        FROM l1a.fetch
+        WHERE source = 'dart' AND endpoint = 'fnlttSinglAcntAll.json'
+        ORDER BY fetched_at DESC, id DESC
+        """
+    ).fetchall()
+    selected: dict[tuple[str, str, str, str], sqlite3.Row] = {}
+    for row in rows:
+        try:
+            params = json.loads(row["params_json"])
+            key = tuple(
+                str(params[field]) for field in ("corp_code", "bsns_year", "reprt_code", "fs_div")
+            )
+        except (TypeError, KeyError, json.JSONDecodeError):
+            continue
+        if key[3] in {"CFS", "OFS"}:
+            selected.setdefault(key, row)
+    return [
+        Payload(
+            *key,
+            fetch_id=int(row["id"]),
+            fetched_at=str(row["fetched_at"]),
+            raw_file=row["raw_file"],
+            http_status=row["http_status"],
+            api_status=row["api_status"],
+            api_message=row["api_message"],
+            row_count=int(row["row_count"]),
+            rows=(),
+            payload_sha256=None,
+        )
+        for key, row in sorted(selected.items())
+        if key not in successful
+    ]
+
+
+def _payload_problem(payload: Payload) -> tuple[str, dict[str, Any]] | None:
+    """Validate the selected payload itself; do not fall back when it fails."""
+    evidence: dict[str, Any] = {
+        "fetch_id": payload.fetch_id,
+        "fetched_at": payload.fetched_at,
+        "raw_file": payload.raw_file,
+        "api_status": payload.api_status,
+        "http_status": payload.http_status,
+        "row_count": payload.row_count,
+        "observed_rows": len(payload.rows),
+    }
+    if not payload.raw_file or not str(payload.raw_file).strip():
+        return "RAW_PROVENANCE_MISSING", evidence
+    if not payload.rows:
+        return "EMPTY_SUCCESS_PAYLOAD", evidence
+    if payload.row_count != len(payload.rows):
+        return "INCOMPLETE_PAYLOAD", evidence
+    receipts = sorted({str(row["rcept_no"]).strip() for row in payload.rows if row["rcept_no"]})
+    evidence["receipts"] = receipts
+    missing_receipt = any(
+        not row["rcept_no"] or not str(row["rcept_no"]).strip() for row in payload.rows
+    )
+    if not receipts or missing_receipt:
+        return "INCOMPLETE_PAYLOAD", evidence
+    if len(receipts) != 1:
+        statement_receipts = {
+            statement: sorted(
+                {
+                    str(row["rcept_no"]).strip()
+                    for row in payload.rows
+                    if row["sj_div"] == statement and row["rcept_no"]
+                }
+            )
+            for statement in _STATEMENTS
+            if any(row["sj_div"] == statement for row in payload.rows)
+        }
+        evidence["statement_receipts"] = statement_receipts
+        present_receipts = {values[0] for values in statement_receipts.values() if len(values) == 1}
+        if len(present_receipts) > 1 and all(
+            len(values) == 1 for values in statement_receipts.values()
+        ):
+            return "CROSS_STATEMENT_RECEIPT_MISMATCH", evidence
+        return "MIXED_PAYLOAD_RECEIPTS", evidence
+    for row in payload.rows:
+        if (
+            row["corp_code"] != payload.corp_code
+            or row["bsns_year"] != payload.bsns_year
+            or row["reprt_code"] != payload.reprt_code
+            or row["fs_div"] != payload.fs_div
+        ):
+            return "INCOMPLETE_PAYLOAD", evidence
+    if not any(row["sj_div"] in _STATEMENTS for row in payload.rows):
+        return "INCOMPLETE_PAYLOAD", evidence
+    return None
+
+
+def _record_quarantine(
+    conn: sqlite3.Connection, payload: Payload, reason: str, evidence: dict[str, Any]
+) -> None:
+    conn.execute(
+        """INSERT INTO l1b_dart_financial_quarantine
+           (corp_code, bsns_year, reprt_code, fs_div, fetch_id, reason_code,
+            evidence_json, detector_version)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            payload.corp_code,
+            payload.bsns_year,
+            payload.reprt_code,
+            payload.fs_div,
+            payload.fetch_id,
+            reason,
+            json.dumps(evidence, ensure_ascii=False, sort_keys=True),
+            _DETECTOR_VERSION,
+        ),
+    )
+
+
+def _record_provenance(conn: sqlite3.Connection, payload: Payload, receipt: str) -> None:
+    if payload.payload_sha256 is None:
+        raise RuntimeError("selected successful payload has no fingerprint")
+    conn.execute(
+        """INSERT INTO l1b_dart_financial_provenance
+           (corp_code, bsns_year, reprt_code, fs_div, fetch_id, fetched_at,
+            raw_file, payload_rcept_no, payload_sha256, http_status, api_status, api_message)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            payload.corp_code,
+            payload.bsns_year,
+            payload.reprt_code,
+            payload.fs_div,
+            payload.fetch_id,
+            payload.fetched_at,
+            payload.raw_file,
+            receipt,
+            payload.payload_sha256,
+            payload.http_status,
+            payload.api_status,
+            payload.api_message,
+        ),
+    )
 
 
 def _derive_one(
     conn: sqlite3.Connection,
     rows: list[sqlite3.Row],
     mapping: dict[str, Any],
-    filing_meta: dict[str, tuple[str | None, int]],
     table: str,
     columns: tuple[str, ...],
     statement: str,
+    fiscal_month: int,
 ) -> int:
     if not rows:
         return 0
     first = rows[0]
-    fiscal_month = first["fiscal_month"]
-    if fiscal_month is None:
-        corp = conn.execute(
-            "SELECT fiscal_month FROM l1b_dart_corp WHERE corp_code = ?",
-            (first["corp_code"],),
-        ).fetchone()
-        fiscal_month = corp["fiscal_month"] if corp else None
-    if fiscal_month is None:
-        raise ValueError(
-            "missing fiscal month for financial facts: "
-            f"corp_code={first['corp_code']!r}, bsns_year={first['bsns_year']!r}, "
-            f"reprt_code={first['reprt_code']!r}, fs_div={first['fs_div']!r}"
-        )
-    end = period_end(first["bsns_year"], first["reprt_code"], int(fiscal_month))
+    end = period_end(first["bsns_year"], first["reprt_code"], fiscal_month)
     months = period_months(statement, first["reprt_code"])
     start = period_start(end, months)
-    missing_receipt = [r["response_pos"] for r in rows if not r["rcept_no"]]
-    if missing_receipt:
-        raise ValueError(
-            "financial row missing source receipt: "
-            f"corp_code={first['corp_code']!r}, bsns_year={first['bsns_year']!r}, "
-            f"reprt_code={first['reprt_code']!r}, fs_div={first['fs_div']!r}, "
-            f"response_pos={missing_receipt!r}"
-        )
-    receipts = {r["rcept_no"] for r in rows}
+    receipts = {str(row["rcept_no"]) for row in rows}
     if len(receipts) != 1:
-        raise ValueError(
-            "conflicting source receipts for financial facts: "
-            f"corp_code={first['corp_code']!r}, bsns_year={first['bsns_year']!r}, "
-            f"reprt_code={first['reprt_code']!r}, fs_div={first['fs_div']!r}, "
-            f"receipts={sorted(receipts)!r}"
-        )
-    source = rows[0]["rcept_no"]
-    available, later = filing_meta.get(source, (None, 0))
+        raise RuntimeError("selected payload violated receipt validation")
     values: dict[str, Any] = {}
-    conflicts: dict[str, Any] = {}
     chosen_div = statement
     for name in columns:
         spec = mapping["columns"].get(name)
         if not spec:
             raise ValueError(f"account map is missing required column: {name}")
         value, sj_div, conflict = _mapped(rows, name, spec)
+        if conflict:
+            raise ValueError(
+                f"conflicting values for {name} at corp_code={first['corp_code']!r}, "
+                f"bsns_year={first['bsns_year']!r}, "
+                f"reprt_code={first['reprt_code']!r}: {conflict!r}"
+            )
         values[name] = value
         if statement == "IS" and sj_div:
             chosen_div = sj_div
+    if statement == "IS":
+        parent_id = (
+            "ifrs-full_ProfitLossAttributableToOwnersOfParent"
+            if first["fs_div"] == "CFS"
+            else "ifrs-full_ProfitLoss"
+        )
+        parent, _sj_div, conflict = _mapped(rows, "net_income_parent", {"account_ids": [parent_id]})
         if conflict:
             raise ValueError(
-                f"conflicting values for {name} at "
-                f"corp_code={first['corp_code']!r}, bsns_year={first['bsns_year']!r}, "
-                f"reprt_code={first['reprt_code']!r}, fs_div={first['fs_div']!r}: {conflict!r}"
+                f"conflicting values for net_income_parent at receipt={first['rcept_no']!r}"
             )
-    currencies = [r["currency"].strip() for r in rows if r["currency"] and r["currency"].strip()]
-    currency = currencies[0] if currencies else None
+        values["net_income_parent"] = parent
+    currencies = [
+        str(row["currency"]).strip()
+        for row in rows
+        if row["currency"] and str(row["currency"]).strip()
+    ]
     if len(set(currencies)) > 1:
         raise ValueError(
-            f"conflicting currencies at corp_code={first['corp_code']!r}, "
-            f"bsns_year={first['bsns_year']!r}, reprt_code={first['reprt_code']!r}: "
-            f"{sorted(set(currencies))!r}"
+            f"conflicting currencies at receipt={first['rcept_no']!r}: {sorted(set(currencies))!r}"
         )
-    row_values: list[Any] = [
-        first["corp_code"], first["bsns_year"], first["reprt_code"], first["fs_div"]
-    ]
-    if statement == "IS":
-        row_values.append(chosen_div)
-    row_values.extend([end.isoformat(), start.isoformat() if start else None, months, currency])
-    row_values.extend(values.get(name) for name in columns)
-    row_values.extend(
-        [
-            source,
-            available,
-            later,
-            json.dumps(conflicts, ensure_ascii=False, sort_keys=True)
-            if conflicts
-            else None,
-        ]
-    )
-    placeholders = ",".join("?" for _ in row_values)
     names = ["corp_code", "bsns_year", "reprt_code", "fs_div"]
+    row_values: list[Any] = [first[name] for name in names]
     if statement == "IS":
         names.append("sj_div")
-    names.extend(
+        row_values.append(chosen_div)
+    names.extend(["period_end", "period_start", "period_months", "currency", *columns])
+    row_values.extend(
         [
-            "period_end", "period_start", "period_months", "currency", *columns,
-            "source_rcept_no", "available_at", "has_later_correction",
-            "mapping_conflicts_json",
+            end.isoformat(),
+            start.isoformat() if start else None,
+            months,
+            currencies[0] if currencies else None,
         ]
     )
+    row_values.extend(values[name] for name in columns)
+    if statement == "IS":
+        names.append("net_income_parent")
+        row_values.append(values["net_income_parent"])
+    names.extend(["source_rcept_no", "mapping_conflicts_json"])
+    row_values.extend([first["rcept_no"], None])
     conn.execute(
-        f"INSERT OR REPLACE INTO {table} ({','.join(names)}) VALUES ({placeholders})",
+        f"INSERT INTO {table} ({','.join(names)}) VALUES ({','.join('?' for _ in names)})",
         row_values,
     )
     return 1
@@ -256,13 +509,24 @@ def derive_accounts(
     l1b_conn: sqlite3.Connection,
     layer1a_db_path: Path | str,
     account_map_path: Path | str | None = None,
+    *,
+    commit: bool = True,
 ) -> int:
-    """Build wide BS/IS/CF facts and record account-map version/hash."""
+    """Rebuild financial facts from latest valid payloads and quarantine blocks."""
     mapping, version, digest = _load_map(Path(account_map_path) if account_map_path else _MAP_PATH)
-    with attached_layer1a(l1b_conn, layer1a_db_path), l1b_conn:
-        l1b_conn.execute("DELETE FROM l1b_dart_fs_bs")
-        l1b_conn.execute("DELETE FROM l1b_dart_fs_is")
-        l1b_conn.execute("DELETE FROM l1b_dart_fs_cf")
+    assert_layer1b_a2_schema(l1b_conn)
+    with (
+        attached_layer1a(l1b_conn, layer1a_db_path),
+        l1b_write_transaction(l1b_conn, commit=commit),
+    ):
+        for table in (
+            "l1b_dart_fs_bs",
+            "l1b_dart_fs_is",
+            "l1b_dart_fs_cf",
+            "l1b_dart_financial_provenance",
+            "l1b_dart_financial_quarantine",
+        ):
+            l1b_conn.execute(f"DELETE FROM {table}")
         l1b_conn.execute(
             "INSERT OR REPLACE INTO meta_l1b(key,value) VALUES ('account_map_version',?)",
             (version,),
@@ -271,77 +535,134 @@ def derive_accounts(
             "INSERT OR REPLACE INTO meta_l1b(key,value) VALUES ('account_map_sha256',?)",
             (digest,),
         )
-        filing_meta = _available_metadata(l1b_conn)
-        unsupported = l1b_conn.execute(
-            "SELECT DISTINCT fs_div FROM l1a.dart_financial_row "
-            "WHERE fs_div NOT IN ('CFS', 'OFS')"
-        ).fetchall()
-        if unsupported:
-            raise ValueError(
-                "unsupported financial fs_div values: "
-                f"{[r[0] for r in unsupported]!r}"
+        calendars = {
+            (str(row["corp_code"]), str(row["bsns_year"])): int(row["fiscal_month"])
+            for row in l1b_conn.execute(
+                "SELECT corp_code, bsns_year, fiscal_month FROM l1b_dart_fiscal_calendar"
             )
-        query = """
-            SELECT r.*, c.fiscal_month
-            FROM l1a.dart_financial_row r
-            LEFT JOIN (
-                SELECT c.corp_code, CAST(c.acc_mt AS INTEGER) AS fiscal_month
-                FROM l1a.dart_company c
-                WHERE c.fetch_id = (
-                    SELECT MAX(c2.fetch_id) FROM l1a.dart_company c2
-                    WHERE c2.corp_code = c.corp_code
-                )
-            ) c ON c.corp_code = r.corp_code
-            WHERE r.sj_div IN ('BS','IS','CIS','CF')
-              AND r.account_id IS NOT NULL
-              AND r.account_id <> '-표준계정코드 미사용-'
-              AND (
-                    r.fs_div = 'CFS'
-                    OR NOT EXISTS (
-                        SELECT 1 FROM l1a.dart_financial_row cfs
-                        WHERE cfs.corp_code = r.corp_code AND cfs.bsns_year = r.bsns_year
-                          AND cfs.reprt_code = r.reprt_code AND cfs.fs_div = 'CFS'
-                    )
-                  )
-              AND r.fetch_id = (
-                    SELECT MAX(last.fetch_id) FROM l1a.dart_financial_row last
-                    WHERE last.corp_code = r.corp_code AND last.bsns_year = r.bsns_year
-                      AND last.reprt_code = r.reprt_code AND last.fs_div = r.fs_div
-                  )
-            ORDER BY r.corp_code, r.bsns_year, r.reprt_code, r.fs_div, r.sj_div, r.response_pos
-        """
-        current_key: tuple[str, str, str, str] | None = None
-        grouped: list[sqlite3.Row] = []
+        }
+        valid: dict[tuple[str, str, str, str], Payload] = {}
+        successful = _successful_payloads(l1b_conn)
+        payloads = _latest_payloads(successful)
+        conflicts = _same_receipt_conflicts(successful)
+        for _key, conflict_payloads in conflicts.items():
+            evidence = {
+                "payloads": [
+                    {
+                        "fetch_id": item.fetch_id,
+                        "raw_file": item.raw_file,
+                        "payload_rcept_no": _single_receipt(item),
+                        "payload_sha256": item.payload_sha256,
+                    }
+                    for item in sorted(conflict_payloads, key=lambda item: item.fetch_id)
+                ]
+            }
+            for payload in conflict_payloads:
+                _record_quarantine(l1b_conn, payload, "SAME_RECEIPT_PAYLOAD_CONFLICT", evidence)
+        for payload in payloads:
+            key = (payload.corp_code, payload.bsns_year, payload.reprt_code, payload.fs_div)
+            if key in conflicts:
+                continue
+            problem = _payload_problem(payload)
+            if problem is not None:
+                _record_quarantine(l1b_conn, payload, *problem)
+                continue
+            valid[(payload.corp_code, payload.bsns_year, payload.reprt_code, payload.fs_div)] = (
+                payload
+            )
+        successful_keys = {
+            (payload.corp_code, payload.bsns_year, payload.reprt_code, payload.fs_div)
+            for payload in payloads
+        }
+        for payload in _failed_only_payloads(l1b_conn, successful_keys):
+            alternate_key = (
+                payload.corp_code,
+                payload.bsns_year,
+                payload.reprt_code,
+                "OFS" if payload.fs_div == "CFS" else "CFS",
+            )
+            if alternate_key in successful_keys:
+                continue
+            _record_quarantine(
+                l1b_conn,
+                payload,
+                "NO_SUCCESSFUL_PAYLOAD",
+                {
+                    "fetch_id": payload.fetch_id,
+                    "fetched_at": payload.fetched_at,
+                    "http_status": payload.http_status,
+                    "api_status": payload.api_status,
+                    "raw_file": payload.raw_file,
+                },
+            )
+
         written = 0
-        def flush(group: list[sqlite3.Row]) -> int:
-            if not group:
-                return 0
-            by_statement = {"BS": [], "IS": [], "CIS": [], "CF": []}
-            for item in group:
-                by_statement[item["sj_div"]].append(item)
-            count = 0
+        report_keys = sorted(
+            {(payload.corp_code, payload.bsns_year, payload.reprt_code) for payload in payloads}
+        )
+        for corp_code, bsns_year, reprt_code in report_keys:
+            fiscal_month = calendars.get((corp_code, bsns_year))
+            if fiscal_month is None:
+                continue
+            # CFS/OFS is chosen at report grain. A valid CFS payload wins;
+            # OFS is used only when no successful valid CFS payload exists.
+            cfs_key = (corp_code, bsns_year, reprt_code, "CFS")
+            if any(
+                item.corp_code == corp_code
+                and item.bsns_year == bsns_year
+                and item.reprt_code == reprt_code
+                and item.fs_div == "CFS"
+                for item in payloads
+            ):
+                payload = valid.get(cfs_key)
+            else:
+                payload = valid.get((corp_code, bsns_year, reprt_code, "OFS"))
+            if payload is None:
+                continue
+            rows = [row for row in payload.rows if row["sj_div"] in _STATEMENTS]
+            receipts = {str(row["rcept_no"]) for row in rows}
+            if len(receipts) != 1:
+                # Defensive: the payload validator already rejects this, but
+                # keep report-level statement receipt proof explicit.
+                _record_quarantine(
+                    l1b_conn,
+                    payload,
+                    "CROSS_STATEMENT_RECEIPT_MISMATCH",
+                    {"fetch_id": payload.fetch_id, "receipts": sorted(receipts)},
+                )
+                continue
+            _record_provenance(l1b_conn, payload, next(iter(receipts)))
+            by_statement = {statement: [] for statement in _STATEMENTS}
+            for row in rows:
+                by_statement[str(row["sj_div"])].append(row)
             if by_statement["BS"]:
-                count += _derive_one(
-                    l1b_conn, by_statement["BS"], mapping, filing_meta,
-                    "l1b_dart_fs_bs", _BS_COLUMNS, "BS"
+                written += _derive_one(
+                    l1b_conn,
+                    by_statement["BS"],
+                    mapping,
+                    "l1b_dart_fs_bs",
+                    _BS_COLUMNS,
+                    "BS",
+                    fiscal_month,
                 )
             if by_statement["IS"] or by_statement["CIS"]:
-                count += _derive_one(
-                    l1b_conn, by_statement["IS"] + by_statement["CIS"], mapping,
-                    filing_meta, "l1b_dart_fs_is", _IS_COLUMNS, "IS"
+                written += _derive_one(
+                    l1b_conn,
+                    by_statement["IS"] + by_statement["CIS"],
+                    mapping,
+                    "l1b_dart_fs_is",
+                    _IS_COLUMNS,
+                    "IS",
+                    fiscal_month,
                 )
             if by_statement["CF"]:
-                count += _derive_one(
-                    l1b_conn, by_statement["CF"], mapping, filing_meta,
-                    "l1b_dart_fs_cf", _CF_COLUMNS, "CF"
+                written += _derive_one(
+                    l1b_conn,
+                    by_statement["CF"],
+                    mapping,
+                    "l1b_dart_fs_cf",
+                    _CF_COLUMNS,
+                    "CF",
+                    fiscal_month,
                 )
-            return count
-        for row in l1b_conn.execute(query):
-            key = (row["corp_code"], row["bsns_year"], row["reprt_code"], row["fs_div"])
-            if current_key is not None and key != current_key:
-                written += flush(grouped)
-                grouped = []
-            current_key = key
-            grouped.append(row)
-        written += flush(grouped)
         return written

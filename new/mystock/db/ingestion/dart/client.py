@@ -79,6 +79,7 @@ def classify_periodic_report(canonical_name: str) -> tuple[str, str] | None:
     reprt_code = _QUARTER_REPORT_CODES.get(month)
     return (reprt_code, year) if reprt_code is not None else None
 
+
 CORP_FIELDS: tuple[str, ...] = (
     "corp_code",
     "corp_name",
@@ -378,9 +379,7 @@ class DartClient:
             params["pblntf_ty"] = pblntf_ty
         body, http_status = self._get_with_retry("list.json", params)
         fetched_at = _utcnow()
-        status, message, rows, total_count, total_page = parse_list_envelope(
-            body, FILING_FIELDS
-        )
+        status, message, rows, total_count, total_page = parse_list_envelope(body, FILING_FIELDS)
         if status == "020":
             raise DartQuotaExhausted(f"list.json {params}: daily quota exhausted (020)")
         return DartListEnvelope(

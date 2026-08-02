@@ -6,10 +6,17 @@ tuples.  They do not update either the database or the append-only raw store.
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 
-from mystock.db.ingestion.dart.client import classify_periodic_report, normalize_report_name
+from mystock.domain.periodic_report_identity import (
+    ReportIdentity,
+    normalize_report_name,
+    parse_report_suffix,
+    resolve_identity,
+)
 
 
 @dataclass(frozen=True)
@@ -94,73 +101,84 @@ class ReconciliationResult:
 
 
 @dataclass(frozen=True, order=True)
-class StaleFinancial:
-    """A (corp, year, report) combo whose captured data predates a later
-    correction filing - the correction's rcept_no was never fetched."""
+class FinancialFreshnessFinding:
+    """A selected financial payload that cannot safely produce L1b facts."""
 
     corp_code: str
     bsns_year: str
     reprt_code: str
-    latest_rcept_no: str
-    latest_rcept_dt: str
-    captured_rcept_nos: tuple[str, ...]
+    fs_div: str
+    fetch_id: int
+    reason_code: str
 
 
-def stale_financials(conn: sqlite3.Connection, year: str) -> tuple[StaleFinancial, ...]:
-    """Combos where a correction filing outran the captured financial data.
+def financial_freshness_audit(
+    conn: sqlite3.Connection, year: str
+) -> tuple[FinancialFreshnessFinding, ...]:
+    """Audit payload freshness without treating filing-list corrections as data.
 
-    For each periodic filing group, the latest receipt by rcept_dt is what
-    ``fnlttSinglAcntAll.json`` should now return. If that receipt's rcept_no
-    was never captured in ``dart_financial_row`` for the combo - but some
-    other (older) receipt was - the captured data is stale.
+    The newest *successful* response per request key wins by fetched_at then
+    fetch ID. Failed attempts never displace a previous successful payload.
+    A selected payload must retain raw provenance, rows, one receipt, and the
+    identity that was requested; otherwise the finding is a safe refetch
+    candidate rather than permission to use an older payload.
     """
-    latest: dict[tuple[str, str, str], tuple[str, str]] = {}  # combo -> (rcept_dt, rcept_no)
-    filing_rows = conn.execute(
-        "SELECT rcept_no, corp_code, report_nm, rcept_dt FROM dart_filing"
-        " WHERE rcept_no IS NOT NULL AND corp_code IS NOT NULL"
+    selected: dict[tuple[str, str, str, str], sqlite3.Row] = {}
+    rows = conn.execute(
+        """
+        SELECT id, params_json, fetched_at, raw_file, http_status, api_status, row_count
+        FROM fetch
+        WHERE source = 'dart' AND endpoint = 'fnlttSinglAcntAll.json'
+          AND api_status = '000' AND (http_status IS NULL OR http_status = 200)
+        ORDER BY fetched_at DESC, id DESC
+        """
     ).fetchall()
-    for rcept_no, corp_code, report_nm, rcept_dt in filing_rows:
-        canonical, _ = normalize_report_name(str(report_nm or ""))
-        classified = classify_periodic_report(canonical)
-        if classified is None:
-            continue
-        reprt_code, bsns_year = classified
-        if bsns_year != year:
-            continue
-        key = (corp_code, bsns_year, reprt_code)
-        rcept_dt = str(rcept_dt or "")
-        current = latest.get(key)
-        # Tie-break on rcept_no: DART receipt numbers are chronological within
-        # a day, so this is deterministic even for same-day corrections.
-        if current is None or (rcept_dt, rcept_no) > current:
-            latest[key] = (rcept_dt, str(rcept_no))
-
-    captured: dict[tuple[str, str, str], set[str]] = {}
-    for rcept_no, corp_code, bsns_year, reprt_code in conn.execute(
-        "SELECT DISTINCT rcept_no, corp_code, bsns_year, reprt_code FROM dart_financial_row"
-        " WHERE bsns_year = ? AND rcept_no IS NOT NULL AND trim(rcept_no) != ''",
-        (year,),
-    ):
-        captured.setdefault((corp_code, bsns_year, reprt_code), set()).add(str(rcept_no))
-
-    stale = []
-    for (corp_code, bsns_year, reprt_code), (rcept_dt, rcept_no) in latest.items():
-        captured_set = captured.get((corp_code, bsns_year, reprt_code))
-        if not captured_set:
-            continue  # nothing captured yet at all - ordinary backfill gap, not staleness
-        if rcept_no in captured_set:
-            continue  # already have the latest receipt
-        stale.append(
-            StaleFinancial(
-                corp_code=corp_code,
-                bsns_year=bsns_year,
-                reprt_code=reprt_code,
-                latest_rcept_no=rcept_no,
-                latest_rcept_dt=rcept_dt,
-                captured_rcept_nos=tuple(sorted(captured_set)),
+    for row in rows:
+        try:
+            params = json.loads(row["params_json"])
+            key = tuple(
+                str(params[field]) for field in ("corp_code", "bsns_year", "reprt_code", "fs_div")
             )
-        )
-    return tuple(sorted(stale))
+        except (TypeError, KeyError, json.JSONDecodeError):
+            continue
+        if key[1] == year and key[3] in {"CFS", "OFS"}:
+            selected.setdefault(key, row)
+    findings: list[FinancialFreshnessFinding] = []
+    for (corp_code, bsns_year, reprt_code, fs_div), fetch in selected.items():
+        source_rows = conn.execute(
+            "SELECT rcept_no, corp_code, bsns_year, reprt_code, fs_div, sj_div"
+            " FROM dart_financial_row WHERE fetch_id = ? ORDER BY response_pos",
+            (fetch["id"],),
+        ).fetchall()
+        reason: str | None = None
+        if not fetch["raw_file"] or not str(fetch["raw_file"]).strip():
+            reason = "RAW_PROVENANCE_MISSING"
+        elif not source_rows:
+            reason = "EMPTY_SUCCESS_PAYLOAD"
+        elif int(fetch["row_count"]) != len(source_rows):
+            reason = "INCOMPLETE_PAYLOAD"
+        else:
+            receipts = {str(row["rcept_no"]).strip() for row in source_rows if row["rcept_no"]}
+            missing_receipt = any(not row["rcept_no"] for row in source_rows)
+            if not receipts or len(receipts) != 1 or missing_receipt:
+                reason = "MIXED_PAYLOAD_RECEIPTS" if len(receipts) > 1 else "INCOMPLETE_PAYLOAD"
+            elif any(
+                row["corp_code"] != corp_code
+                or row["bsns_year"] != bsns_year
+                or row["reprt_code"] != reprt_code
+                or row["fs_div"] != fs_div
+                for row in source_rows
+            ):
+                reason = "INCOMPLETE_PAYLOAD"
+            elif not any(row["sj_div"] in {"BS", "IS", "CIS", "CF"} for row in source_rows):
+                reason = "INCOMPLETE_PAYLOAD"
+        if reason is not None:
+            findings.append(
+                FinancialFreshnessFinding(
+                    corp_code, bsns_year, reprt_code, fs_div, int(fetch["id"]), reason
+                )
+            )
+    return tuple(sorted(findings))
 
 
 def dedupe_financial_rows(
@@ -210,8 +228,37 @@ def _listed_backfill_eligibility(conn: sqlite3.Connection, corp_code: str) -> bo
     return row is not None
 
 
+def _classify_regular_filing(
+    report_nm: str, fiscal_month: int | None
+) -> tuple[str, str, bool] | None:
+    """Resolve a periodic filing without the legacy 03/09 shortcut.
+
+    Annual and half-year codes are inherent in their report kind.  A quarter
+    needs a proven fiscal month: without one an L1a-only reconciliation must
+    exclude it rather than silently turning a June-year-end 1Q into 3Q.
+    """
+    canonical, is_correction = normalize_report_name(report_nm)
+    suffix = parse_report_suffix(canonical)
+    if suffix is None:
+        return None
+    if suffix.report_kind == "사업보고서":
+        return "11011", suffix.suffix_year, is_correction
+    if suffix.report_kind == "반기보고서":
+        return "11012", suffix.suffix_year, is_correction
+    if fiscal_month is None:
+        return None
+    resolved = resolve_identity(report_nm=canonical, fiscal_month=fiscal_month)
+    if not isinstance(resolved, ReportIdentity):
+        return None
+    return resolved.reprt_code, resolved.bsns_year, is_correction
+
+
 def reconcile_year(
-    conn: sqlite3.Connection, year: str, *, sample_size: int | None = None
+    conn: sqlite3.Connection,
+    year: str,
+    *,
+    fiscal_month_by_corp: Mapping[str, int] | None = None,
+    sample_size: int | None = None,
 ) -> ReconciliationResult:
     """Run both directions of the 2025-style DART coverage diagnostic.
 
@@ -224,8 +271,7 @@ def reconcile_year(
     filing_receipts = {
         row[0]
         for row in conn.execute(
-            "SELECT rcept_no FROM dart_filing"
-            " WHERE rcept_no IS NOT NULL AND trim(rcept_no) != ''"
+            "SELECT rcept_no FROM dart_filing WHERE rcept_no IS NOT NULL AND trim(rcept_no) != ''"
         )
     }
     missing_finance = tuple(
@@ -251,6 +297,7 @@ def reconcile_year(
         values.sort()
 
     absent_regular: list[RegularFilingDiagnostic] = []
+    proven_months = fiscal_month_by_corp or {}
     filing_rows = conn.execute(
         "SELECT rcept_no, corp_code, report_nm FROM dart_filing"
         " WHERE rcept_no IS NOT NULL AND corp_code IS NOT NULL"
@@ -258,11 +305,10 @@ def reconcile_year(
     ).fetchall()
     for row in filing_rows:
         raw_name = str(row[2] or "")
-        canonical, is_correction = normalize_report_name(raw_name)
-        classified = classify_periodic_report(canonical)
+        classified = _classify_regular_filing(raw_name, proven_months.get(str(row[1])))
         if classified is None:
             continue
-        reprt_code, filing_year = classified
+        reprt_code, filing_year, is_correction = classified
         if filing_year != year:
             continue
         receipt = str(row[0])

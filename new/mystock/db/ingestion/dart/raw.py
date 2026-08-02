@@ -11,6 +11,7 @@ data/l1_raw/dart/ are readable without re-fetching:
 from __future__ import annotations
 
 import gzip
+import hashlib
 import os
 from datetime import date
 from pathlib import Path
@@ -41,10 +42,22 @@ def financials_path(
     reprt_code: str,
     fs_div: str,
     rcept_no: str | None,
+    *,
+    body: bytes | None = None,
 ) -> Path:
+    """Return an append-only financial raw path.
+
+    Receipt is normally sufficient for the filename.  If an existing receipt
+    file has different response bytes, retain both payloads by suffixing a
+    deterministic content digest instead of overwriting the earlier source.
+    """
     suffix = f"_{rcept_no}" if rcept_no else ""
     name = f"{reprt_code}_{fs_div}{suffix}.json.gz"
-    return Path(dart_raw_dir) / "financials" / corp_code / bsns_year / name
+    path = Path(dart_raw_dir) / "financials" / corp_code / bsns_year / name
+    if body is None or not path.exists() or read_gzip(path) == body:
+        return path
+    digest = hashlib.sha256(body).hexdigest()
+    return path.with_name(path.name.removesuffix(".json.gz") + f"_{digest}.json.gz")
 
 
 def write_bytes(path: Path, body: bytes) -> Path:
@@ -58,9 +71,13 @@ def write_bytes(path: Path, body: bytes) -> Path:
 
 
 def write_gzip(path: Path, body: bytes) -> Path:
-    """Gzip ``body`` to ``path`` atomically (temp file + rename)."""
+    """Append raw gzip bytes atomically; never replace an existing payload."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        if read_gzip(path) == body:
+            return path
+        raise FileExistsError(f"refusing to overwrite preserved raw payload: {path}")
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_bytes(gzip.compress(body, compresslevel=9, mtime=0))
     os.replace(tmp, path)

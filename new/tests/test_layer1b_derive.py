@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from mystock.db.derive.corporation import derive_corporation
+from mystock.db.derive.market_cap import derive_market_cap
 from mystock.db.derive.price import derive_price
 from mystock.db.ingestion.dart.load import load_company, load_corp_list
 from mystock.db.ingestion.krx.client import ENDPOINTS
@@ -159,9 +160,7 @@ def test_derive_price_refreshes_changed_values(l1a, l1b, tmp_path: Path) -> None
     l1a.commit()
     derive_price(l1b, tmp_path / "db" / "layer1a.db")
 
-    l1a.execute(
-        "UPDATE krx_daily_quote SET tdd_clsprc = '71111' WHERE isu_cd = '005930'"
-    )
+    l1a.execute("UPDATE krx_daily_quote SET tdd_clsprc = '71111' WHERE isu_cd = '005930'")
     l1a.commit()
     derive_price(l1b, tmp_path / "db" / "layer1a.db")
     row = l1b.execute("SELECT close_price FROM l1b_krx_price_daily").fetchone()
@@ -175,8 +174,12 @@ def test_only_krx_listed_corps_are_kept(l1a, l1b, tmp_path: Path) -> None:
     _load_krx(l1a, [COMMON_ROW])
     load_corp_list(l1a, [COMMON_CORP, UNLISTED_CORP], as_of=DAY)
     load_company(
-        l1a, COMMON_COMPANY["corp_code"], COMMON_COMPANY, as_of=DAY,
-        api_status="000", api_message="정상",
+        l1a,
+        COMMON_COMPANY["corp_code"],
+        COMMON_COMPANY,
+        as_of=DAY,
+        api_status="000",
+        api_message="정상",
     )
     l1a.commit()
 
@@ -217,8 +220,12 @@ def test_uses_latest_dart_company_fetch_not_an_earlier_one(l1a, l1b, tmp_path: P
         l1a, stale["corp_code"], stale, as_of=date(2026, 1, 1), api_status="000", api_message="정상"
     )
     load_company(
-        l1a, COMMON_COMPANY["corp_code"], COMMON_COMPANY, as_of=DAY,
-        api_status="000", api_message="정상",
+        l1a,
+        COMMON_COMPANY["corp_code"],
+        COMMON_COMPANY,
+        as_of=DAY,
+        api_status="000",
+        api_message="정상",
     )
     l1a.commit()
 
@@ -232,8 +239,12 @@ def test_derive_corporation_is_idempotent(l1a, l1b, tmp_path: Path) -> None:
     _load_krx(l1a, [COMMON_ROW])
     load_corp_list(l1a, [COMMON_CORP], as_of=DAY)
     load_company(
-        l1a, COMMON_COMPANY["corp_code"], COMMON_COMPANY, as_of=DAY,
-        api_status="000", api_message="정상",
+        l1a,
+        COMMON_COMPANY["corp_code"],
+        COMMON_COMPANY,
+        as_of=DAY,
+        api_status="000",
+        api_message="정상",
     )
     l1a.commit()
 
@@ -241,3 +252,61 @@ def test_derive_corporation_is_idempotent(l1a, l1b, tmp_path: Path) -> None:
     second = derive_corporation(l1b, tmp_path / "db" / "layer1a.db")
     assert first == second == 1
     assert l1b.execute("SELECT COUNT(*) FROM l1b_dart_corp").fetchone()[0] == 1
+
+
+def test_rebuild_removes_corp_absent_from_newest_krx_roster_and_cascades_market_cap(
+    l1a, l1b, tmp_path: Path
+) -> None:
+    _load_krx(l1a, [COMMON_ROW])
+    load_corp_list(l1a, [COMMON_CORP], as_of=DAY)
+    load_company(
+        l1a,
+        COMMON_COMPANY["corp_code"],
+        COMMON_COMPANY,
+        as_of=DAY,
+        api_status="000",
+        api_message="정상",
+    )
+    l1a.commit()
+    assert derive_corporation(l1b, tmp_path / "db" / "layer1a.db") == 1
+    assert derive_market_cap(l1b, tmp_path / "db" / "layer1a.db") == 1
+
+    newer_day = date(2026, 8, 3)
+    next_corp = {**COMMON_CORP, "corp_code": "00200000", "stock_code": "000020"}
+    next_company = {
+        **COMMON_COMPANY,
+        "corp_code": "00200000",
+        "stock_code": "000020",
+        "corp_name": "새 상장사",
+    }
+    next_quote = {
+        **COMMON_ROW,
+        "BAS_DD": "20260803",
+        "ISU_CD": "000020",
+        "ISU_NM": "새 상장사",
+    }
+    load_day(
+        l1a,
+        market="KOSPI",
+        bas_dd=newer_day,
+        endpoint=ENDPOINTS["KOSPI"],
+        params={"basDd": "20260803"},
+        rows=[next_quote],
+    )
+    load_corp_list(l1a, [COMMON_CORP, next_corp], as_of=newer_day)
+    load_company(
+        l1a,
+        next_company["corp_code"],
+        next_company,
+        as_of=newer_day,
+        api_status="000",
+        api_message="정상",
+    )
+    l1a.commit()
+
+    assert derive_corporation(l1b, tmp_path / "db" / "layer1a.db") == 1
+    assert [
+        tuple(row)
+        for row in l1b.execute("SELECT corp_code, stock_code FROM l1b_dart_corp ORDER BY corp_code")
+    ] == [("00200000", "000020")]
+    assert l1b.execute("SELECT COUNT(*) FROM l1b_krx_market_cap_daily").fetchone()[0] == 0

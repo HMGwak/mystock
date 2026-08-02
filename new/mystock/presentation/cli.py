@@ -30,13 +30,11 @@ multi-day backfill just "run the same command again tomorrow".
 only: MAX(rcept_dt) (inclusive) to today, safe to run unattended because
 dart_filing rows are keyed by the immutable, globally-unique rcept_no (an
 overlapping re-fetch is a harmless no-op insert - see load_filing_page).
-It intentionally does NOT decide whether a newly discovered correction
-filing should trigger a financial-statement re-fetch: dart backfill's
-has_report check only asks "do we have *any* row for this (corp, year,
-report)", so a correction on a combo we already backfilled is silently
-skipped forever unless someone re-runs backfill for it by hand. Detecting
-those cases and deciding whether/when to spend API quota re-fetching them
-stays a manual, `dart reconcile`-driven decision - not automated here.
+It intentionally does NOT treat a newly discovered correction filing as a
+financial-statement re-fetch trigger.  Filing history is not evidence that
+the financial API payload changed.  ``dart reconcile`` reports only payload
+freshness proof failures; ``refetch-stale`` acts on those explicit L1a
+findings rather than on a newer filing receipt.
 """
 
 from __future__ import annotations
@@ -47,11 +45,13 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from mystock.config import Settings
+from mystock.db.derive import attached_layer1a
 from mystock.db.derive.accounts import derive_accounts
 from mystock.db.derive.corporation import derive_corporation
 from mystock.db.derive.filing import derive_filing
 from mystock.db.derive.fiscal_calendar import derive_fiscal_calendar
 from mystock.db.derive.identity_audit import derive_identity_audit
+from mystock.db.derive.market_cap import derive_market_cap
 from mystock.db.derive.price import derive_price
 from mystock.db.ingestion.dart import raw as dart_raw
 from mystock.db.ingestion.dart.backfill import BackfillResult, backfill_year, refetch_stale
@@ -74,12 +74,12 @@ from mystock.db.ingestion.dart.load import (
 )
 from mystock.db.ingestion.dart.reconcile import (
     ReconciliationResult,
+    financial_freshness_audit,
     reconcile_year,
-    stale_financials,
 )
 from mystock.db.ingestion.krx.client import MARKETS, KrxAuthError, KrxClient, KrxError
 from mystock.db.ingestion.krx.load import load_day, verify_day
-from mystock.db.storage.connection import open_layer1a, open_layer1b
+from mystock.db.storage.connection import assert_layer1b_a2_schema, open_layer1a, open_layer1b
 
 KST = ZoneInfo("Asia/Seoul")
 
@@ -428,10 +428,9 @@ def _cmd_dart_filings_update(args: argparse.Namespace) -> int:
     today. Safe to run unattended - ``dart_filing`` rows are keyed by the
     immutable, globally-unique ``rcept_no`` (INSERT ... ON CONFLICT DO
     NOTHING, see load_filing_page), so re-touching the watermark day can only
-    add rows already-seen filings are never rewritten. This command does NOT
-    look at whether newly discovered correction filings should trigger a
-    financial-statement re-fetch; that decision stays manual (see
-    ``dart reconcile``) by design.
+    add rows already-seen filings are never rewritten. This command does not
+    turn a newly discovered filing correction into a financial re-fetch;
+    only a ``dart reconcile`` payload-freshness finding can do that.
     """
     settings = Settings()
     if not (settings.dart_api_key or settings.dart_api_key_2):
@@ -490,18 +489,17 @@ def _cmd_dart_reconcile(args: argparse.Namespace) -> int:
     conn = open_layer1a(settings.layer1a_db)
     try:
         result = reconcile_year(conn, args.year)
-        stale = stale_financials(conn, args.year)
+        freshness = financial_freshness_audit(conn, args.year)
     finally:
         conn.close()
 
     print(f"DART reconcile {args.year}: {result.financial_count:,} distinct financial receipts")
     _print_reconcile_sample(result)
-    print(f"  stale (correction filed, latest receipt not fetched): {len(stale):,}")
-    for item in stale[:10]:
+    print(f"  financial freshness blocks: {len(freshness):,}")
+    for item in freshness[:10]:
         print(
             f"    corp={item.corp_code} report={item.reprt_code}"
-            f" latest={item.latest_rcept_no}({item.latest_rcept_dt})"
-            f" captured={','.join(item.captured_rcept_nos)}"
+            f" fs_div={item.fs_div} fetch={item.fetch_id} reason={item.reason_code}"
         )
     if args.strict and result.missing_count:
         print("strict: finance -> filing mismatches found", file=sys.stderr)
@@ -518,14 +516,14 @@ def _cmd_dart_refetch_stale(args: argparse.Namespace) -> int:
 
     conn = open_layer1a(settings.layer1a_db)
     try:
-        initial_stale = stale_financials(conn, args.year)
-        print(f"{args.year}: {len(initial_stale)} stale combo(s) to refetch")
+        initial_stale = financial_freshness_audit(conn, args.year)
+        print(f"{args.year}: {len(initial_stale)} freshness-blocked combo(s) to refetch")
         combined = BackfillResult()
         for key_index, key in enumerate(keys, start=1):
             # Recompute from the DB (not from the previous key's leftover
             # list) so a combo a quota-exhausted key never got to isn't
             # dropped for the rest of this run.
-            remaining_stale = stale_financials(conn, args.year)
+            remaining_stale = financial_freshness_audit(conn, args.year)
             if not remaining_stale:
                 break
             if args.max_calls is None:
@@ -563,10 +561,17 @@ def _cmd_dart_refetch_stale(args: argparse.Namespace) -> int:
 
 
 _L1B_STEPS = {
-    "price": derive_price,
     "corp": derive_corporation,
+    "price": derive_price,
+    "fiscal_calendar": lambda conn, path, *, commit: (
+        derive_fiscal_calendar(conn, path, commit=commit).confirmed
+    ),
+    "identity_audit": lambda conn, path, *, commit: (
+        derive_identity_audit(conn, path, commit=commit).quarantined_cells
+    ),
     "filing": derive_filing,
     "accounts": derive_accounts,
+    "market_cap": derive_market_cap,
 }
 
 
@@ -580,8 +585,21 @@ def _cmd_l1b_build(args: argparse.Namespace) -> int:
 
     conn = open_layer1b(settings.layer1b_db)
     try:
-        for step in steps:
-            written = _L1B_STEPS[step](conn, settings.layer1a_db)
+        assert_layer1b_a2_schema(conn)
+        results: list[tuple[str, int]] = []
+        with attached_layer1a(conn, settings.layer1a_db):
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for step in steps:
+                    results.append(
+                        (step, _L1B_STEPS[step](conn, settings.layer1a_db, commit=False))
+                    )
+            except Exception:
+                conn.rollback()
+                raise
+            else:
+                conn.commit()
+        for step, written in results:
             print(f"  {step}: {written:,} rows")
     finally:
         conn.close()
@@ -609,9 +627,7 @@ def _cmd_l1b_identity_audit(_args: argparse.Namespace) -> int:
         result = derive_identity_audit(conn, settings.layer1a_db)
     finally:
         conn.close()
-    print(
-        f"identity audit: {result.quarantined_cells:,}/{result.target_cells:,} cells recorded"
-    )
+    print(f"identity audit: {result.quarantined_cells:,}/{result.target_cells:,} cells recorded")
     print(
         "  calculation eligibility: l1b_dart_fiscal_calendar row exists; "
         "blocks_calculation is a checked convenience copy"
@@ -727,7 +743,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     dart_refetch_stale = dart_sub.add_parser(
         "refetch-stale",
-        help="정정공시로 최신 접수번호가 아직 반영 안 된 조합만 콕 집어 재수집",
+        help="재무 payload 최신성 증명이 차단된 조합만 콕 집어 재수집",
     )
     dart_refetch_stale.add_argument("--year", required=True, help="bsns_year (예: 2025)")
     dart_refetch_stale.add_argument(

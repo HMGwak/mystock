@@ -72,9 +72,8 @@ CREATE TABLE IF NOT EXISTS l1b_dart_corp (
     induty_code    TEXT    NOT NULL
 ) STRICT;
 
--- Periodic DART filings only.  Correction rows remain separate so the
--- financial derivation can expose whether a later correction exists without
--- pretending that the API response is necessarily the corrected payload.
+-- Periodic DART filings only. These rows describe filing history; they are
+-- deliberately not a financial-payload freshness source.
 CREATE TABLE IF NOT EXISTS l1b_dart_filing (
     rcept_no       TEXT PRIMARY KEY,
     corp_code      TEXT NOT NULL,
@@ -82,7 +81,9 @@ CREATE TABLE IF NOT EXISTS l1b_dart_filing (
     reprt_code     TEXT NOT NULL,
     rcept_date     TEXT,
     is_correction  INTEGER NOT NULL CHECK (is_correction IN (0, 1)),
-    correction_kind TEXT
+    correction_kind TEXT,
+    FOREIGN KEY (corp_code, bsns_year)
+        REFERENCES l1b_dart_fiscal_calendar (corp_code, bsns_year) ON DELETE CASCADE
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS ix_l1b_dart_filing_combo
@@ -116,11 +117,11 @@ CREATE TABLE IF NOT EXISTS l1b_dart_fs_bs (
     non_current_liabilities   INTEGER,
     inventories               INTEGER,
     trade_receivables         INTEGER,
-    source_rcept_no           TEXT,
-    available_at              TEXT,
-    has_later_correction      INTEGER NOT NULL CHECK (has_later_correction IN (0, 1)),
+    source_rcept_no           TEXT NOT NULL,
     mapping_conflicts_json    TEXT,
-    PRIMARY KEY (corp_code, bsns_year, reprt_code)
+    PRIMARY KEY (corp_code, bsns_year, reprt_code),
+    FOREIGN KEY (corp_code, bsns_year)
+        REFERENCES l1b_dart_fiscal_calendar (corp_code, bsns_year) ON DELETE CASCADE
 ) STRICT;
 
 -- IS and CIS are intentionally unified: DART companies place revenue and
@@ -137,22 +138,21 @@ CREATE TABLE IF NOT EXISTS l1b_dart_fs_is (
     currency                  TEXT,
     profit_before_tax         INTEGER,
     net_income                INTEGER,
+    net_income_parent         INTEGER,
     income_tax_expense        INTEGER,
     operating_profit          INTEGER,
     comprehensive_income     INTEGER,
     revenue                   INTEGER,
     finance_income            INTEGER,
     finance_costs             INTEGER,
-    eps_basic                 REAL,
-    eps_diluted               REAL,
     cost_of_sales             INTEGER,
     gross_profit               INTEGER,
     sga                       INTEGER,
-    source_rcept_no           TEXT,
-    available_at              TEXT,
-    has_later_correction      INTEGER NOT NULL CHECK (has_later_correction IN (0, 1)),
+    source_rcept_no           TEXT NOT NULL,
     mapping_conflicts_json    TEXT,
-    PRIMARY KEY (corp_code, bsns_year, reprt_code)
+    PRIMARY KEY (corp_code, bsns_year, reprt_code),
+    FOREIGN KEY (corp_code, bsns_year)
+        REFERENCES l1b_dart_fiscal_calendar (corp_code, bsns_year) ON DELETE CASCADE
 ) STRICT;
 
 -- Cash-flow values are year-to-date for interim reports (3/6/9 months).
@@ -171,11 +171,59 @@ CREATE TABLE IF NOT EXISTS l1b_dart_fs_cf (
     cash_begin                INTEGER,
     cash_end                  INTEGER,
     capex                     INTEGER,
-    source_rcept_no           TEXT,
-    available_at              TEXT,
-    has_later_correction      INTEGER NOT NULL CHECK (has_later_correction IN (0, 1)),
+    source_rcept_no           TEXT NOT NULL,
     mapping_conflicts_json    TEXT,
-    PRIMARY KEY (corp_code, bsns_year, reprt_code)
+    PRIMARY KEY (corp_code, bsns_year, reprt_code),
+    FOREIGN KEY (corp_code, bsns_year)
+        REFERENCES l1b_dart_fiscal_calendar (corp_code, bsns_year) ON DELETE CASCADE
+) STRICT;
+
+-- Exact L1a payload provenance for every selected financial report division.
+CREATE TABLE IF NOT EXISTS l1b_dart_financial_provenance (
+    corp_code        TEXT    NOT NULL,
+    bsns_year        TEXT    NOT NULL,
+    reprt_code       TEXT    NOT NULL,
+    fs_div           TEXT    NOT NULL CHECK (fs_div IN ('CFS', 'OFS')),
+    fetch_id         INTEGER NOT NULL,
+    fetched_at       TEXT    NOT NULL,
+    raw_file         TEXT    NOT NULL,
+    payload_rcept_no TEXT    NOT NULL,
+    payload_sha256   TEXT    NOT NULL,
+    http_status      INTEGER,
+    api_status       TEXT    NOT NULL,
+    api_message      TEXT,
+    PRIMARY KEY (corp_code, bsns_year, reprt_code, fs_div),
+    FOREIGN KEY (corp_code, bsns_year)
+        REFERENCES l1b_dart_fiscal_calendar (corp_code, bsns_year) ON DELETE CASCADE
+) STRICT;
+
+-- A latest payload that cannot prove its own receipt is blocked, never
+-- replaced by an older attempt.  The key identifies the exact L1a fetch.
+CREATE TABLE IF NOT EXISTS l1b_dart_financial_quarantine (
+    corp_code        TEXT NOT NULL,
+    bsns_year        TEXT NOT NULL,
+    reprt_code       TEXT NOT NULL,
+    fs_div           TEXT NOT NULL CHECK (fs_div IN ('CFS', 'OFS')),
+    fetch_id         INTEGER NOT NULL,
+    reason_code      TEXT NOT NULL,
+    evidence_json    TEXT NOT NULL CHECK (json_valid(evidence_json)),
+    detector_version TEXT NOT NULL,
+    PRIMARY KEY (corp_code, bsns_year, reprt_code, fs_div, fetch_id, reason_code)
+) STRICT;
+
+-- Common plus all linked preferred issue capitalization. A missing preferred
+-- quote deliberately propagates NULL into total_market_cap.
+CREATE TABLE IF NOT EXISTS l1b_krx_market_cap_daily (
+    stock_code            TEXT    NOT NULL,
+    trade_date            TEXT    NOT NULL,
+    common_market_cap     INTEGER NOT NULL,
+    preferred_market_cap  INTEGER,
+    total_market_cap      INTEGER,
+    preferred_issue_count INTEGER NOT NULL,
+    preferred_issues_json TEXT CHECK (json_valid(preferred_issues_json)),
+    PRIMARY KEY (stock_code, trade_date),
+    FOREIGN KEY (stock_code) REFERENCES l1b_dart_corp (stock_code)
+        ON UPDATE CASCADE ON DELETE CASCADE
 ) STRICT;
 
 -- A proven fiscal-year calendar, one row per financial company-year cell.

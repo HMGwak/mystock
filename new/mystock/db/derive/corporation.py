@@ -15,12 +15,9 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from mystock.db.derive import attached_layer1a
+from mystock.db.derive import attached_layer1a, l1b_write_transaction
 
-_UPSERT_SQL = """
-INSERT INTO l1b_dart_corp (
-    corp_code, stock_code, corp_name, corp_cls, fiscal_month, induty_code
-)
+_CURRENT_ROSTER_SQL = """
 SELECT
     dc.corp_code,
     trim(dc.stock_code),
@@ -42,6 +39,22 @@ JOIN (
     WHERE bas_dd = (SELECT MAX(bas_dd) FROM l1a.krx_daily_quote)
 ) listed ON listed.isu_cd = trim(dc.stock_code)
 WHERE trim(dc.stock_code) <> ''
+"""
+
+_DELETE_STALE_SQL = f"""
+DELETE FROM l1b_dart_corp
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM ({_CURRENT_ROSTER_SQL}) AS current_roster
+    WHERE current_roster.corp_code = l1b_dart_corp.corp_code
+)
+"""
+
+_UPSERT_SQL = f"""
+INSERT INTO l1b_dart_corp (
+    corp_code, stock_code, corp_name, corp_cls, fiscal_month, induty_code
+)
+{_CURRENT_ROSTER_SQL}
 ON CONFLICT (corp_code) DO UPDATE SET
     stock_code   = excluded.stock_code,
     corp_name    = excluded.corp_name,
@@ -51,10 +64,19 @@ ON CONFLICT (corp_code) DO UPDATE SET
 """
 
 
-def derive_corporation(l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str) -> int:
-    """Rebuild l1b_dart_corp from layer1a.db. Idempotent - rerunning
-    overwrites each corp_code with the same values. Returns the number of
-    rows inserted or updated."""
-    with attached_layer1a(l1b_conn, layer1a_db_path), l1b_conn:
+def derive_corporation(
+    l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str, *, commit: bool = True
+) -> int:
+    """Rebuild the exact latest-KRX current-company roster from L1a.
+
+    Removing a company that left the latest KRX day is part of the rebuild,
+    not an optional cleanup.  Its market-cap children cascade away; a full
+    L1b build derives market cap again immediately after this step.
+    """
+    with (
+        attached_layer1a(l1b_conn, layer1a_db_path),
+        l1b_write_transaction(l1b_conn, commit=commit),
+    ):
+        l1b_conn.execute(_DELETE_STALE_SQL)
         l1b_conn.execute(_UPSERT_SQL)
         return l1b_conn.execute("SELECT changes()").fetchone()[0]

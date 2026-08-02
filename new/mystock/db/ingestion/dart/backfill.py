@@ -25,7 +25,7 @@ from pathlib import Path
 from mystock.db.ingestion.dart import raw as dart_raw
 from mystock.db.ingestion.dart.client import DartClient, DartQuotaExhausted, FsDiv, ReportCode
 from mystock.db.ingestion.dart.load import load_financials
-from mystock.db.ingestion.dart.reconcile import StaleFinancial
+from mystock.db.ingestion.dart.reconcile import FinancialFreshnessFinding
 
 REPORT_CODES: tuple[ReportCode, ...] = ("11011", "11012", "11013", "11014")
 
@@ -106,9 +106,7 @@ def backfill_year(
             # Try CFS, and fall back to OFS in the SAME run when CFS comes
             # back empty - not across separate invocations. Skip whichever
             # side a prior (interrupted) run already settled.
-            candidates: list[FsDiv] = [
-                fs_div for fs_div in ("CFS", "OFS") if fs_div not in tried
-            ]
+            candidates: list[FsDiv] = [fs_div for fs_div in ("CFS", "OFS") if fs_div not in tried]
 
             for fs_div in candidates:
                 if max_calls is not None and result.calls_made >= max_calls:
@@ -123,8 +121,13 @@ def backfill_year(
                 result.calls_made += 1
 
                 path = dart_raw.financials_path(
-                    raw_dir, corp_code, bsns_year, reprt_code, fs_div,
+                    raw_dir,
+                    corp_code,
+                    bsns_year,
+                    reprt_code,
+                    fs_div,
                     _first_rcept_no(envelope.rows),
+                    body=envelope.body,
                 )
                 dart_raw.write_gzip(path, envelope.body)
                 _, written = load_financials(
@@ -139,6 +142,7 @@ def backfill_year(
                     fetched_at=envelope.fetched_at,
                     http_status=envelope.http_status,
                     raw_file=str(path.relative_to(data_root)),
+                    resume_existing_raw=False,
                 )
                 if written:
                     result.reports_filled += 1
@@ -164,24 +168,21 @@ def refetch_stale(
     raw_dir: Path,
     data_root: Path,
     *,
-    stale: tuple[StaleFinancial, ...],
+    stale: tuple[FinancialFreshnessFinding, ...],
     max_calls: int | None = None,
     progress: Callable[[str], None] = print,
 ) -> BackfillResult:
-    """Re-fetch financials for combos ``reconcile.stale_financials`` flagged
-    as outrun by a later correction filing.
+    """Re-fetch financials for payloads ``financial_freshness_audit`` blocked.
 
-    Deliberately bypasses ``has_report``/``attempted_fs_divs`` - those are
-    what let the combo go stale in the first place (they only ask "have we
-    ever gotten data / ever tried", not "since the latest correction"). The
-    caller is expected to pass an explicit, already-diagnosed combo list
-    rather than re-scanning everything, so this stays pinpoint.
+    Deliberately bypasses ``has_report``/``attempted_fs_divs``. The caller
+    passes explicit L1a payload-proof findings, so a later filing correction
+    alone never spends API quota or moves a financial head.
     """
     result = BackfillResult()
     for item in stale:
         corp_code, bsns_year, reprt_code = item.corp_code, item.bsns_year, item.reprt_code
         result.combos_checked += 1
-        for fs_div in ("CFS", "OFS"):
+        for fs_div in (item.fs_div,):
             if max_calls is not None and result.calls_made >= max_calls:
                 progress(f"stopping: reached max_calls={max_calls}")
                 return result
@@ -194,8 +195,13 @@ def refetch_stale(
             result.calls_made += 1
 
             path = dart_raw.financials_path(
-                raw_dir, corp_code, bsns_year, reprt_code, fs_div,
+                raw_dir,
+                corp_code,
+                bsns_year,
+                reprt_code,
+                fs_div,
                 _first_rcept_no(envelope.rows),
+                body=envelope.body,
             )
             dart_raw.write_gzip(path, envelope.body)
             _, written = load_financials(
@@ -210,6 +216,7 @@ def refetch_stale(
                 fetched_at=envelope.fetched_at,
                 http_status=envelope.http_status,
                 raw_file=str(path.relative_to(data_root)),
+                resume_existing_raw=False,
             )
             if written:
                 result.reports_filled += 1
