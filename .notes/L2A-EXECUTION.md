@@ -45,7 +45,7 @@ stage 작업지시, diff, 별도 handoff 문서는 혼선을 막기 위해 삭�
 | A. 결산월 달력·정체성 감사 | 완료 | `8c0332c` | 달력 10,970/11,087, 차단 117, 격리 138 |
 | 계획 수정 | 완료 | `b385466` | 재무 최신성을 공시 목록이 아닌 재무 payload 기준으로 확정 |
 | A2. L1b 최신 재무 fact·총시총 | 완료 | `87fa7cc` | 최신 payload, provenance/quarantine, net income parent, 우선주 포함 시총 |
-| B. 3개 지표 probe | 구현 완료, 리뷰·승인 대기 | 미커밋 | 303 tests 기준 구현 완료, fresh 실DB probe 미실행 |
+| B. 3개 지표 probe | 완료 | `daa47ff` | 309 tests, 독립 리뷰·QA·사용자 승인 완료 |
 | C. L2a 기반 | 대기 | - | result/context/registry/runner/staging/publisher |
 | D. 3개 지표 전체 계산 | 대기 | - | 원자적 발행 |
 | E. 지표 확장 | 대기 | - | same-statement부터 순차 확장 |
@@ -111,7 +111,7 @@ stage 작업지시, diff, 별도 handoff 문서는 혼선을 막기 위해 삭�
 - `git diff --check`: clean
 - 독립 전체 QA와 code audit: blocking finding 0
 
-## 6. B단계 현재 결과
+## 6. B단계 확정 결과
 
 목표는 published L2 테이블 없이 다음 3개 지표를 probe하는 것이다.
 
@@ -119,7 +119,7 @@ stage 작업지시, diff, 별도 handoff 문서는 혼선을 막기 위해 삭�
 - `debt_to_equity_ratio`: `total_liabilities / total_equity`, `same_period`
 - `return_on_equity`: `net_income_parent / equity`, `annual_only`
 
-현재 미커밋 구현:
+구현:
 
 - `new/mystock/l2a/formulas/profitability.py`
 - `new/mystock/l2a/formulas/solvency.py`
@@ -128,9 +128,9 @@ stage 작업지시, diff, 별도 handoff 문서는 혼선을 막기 위해 삭�
 - `new/tests/fixtures/`
 - `new/tests/test_domain_purity_contract.py`
 
-worker 자체 검증:
+최종 검증:
 
-- 전체 pytest: 303 passed
+- 전체 pytest: 309 passed
 - Ruff와 `git diff --check`: clean
 - 정상·재무 receipt 변경·동일시각 tie·비재무 filing 정정 무시
 - 불완전 payload·statement mismatch·비12월·달력 차단
@@ -139,13 +139,12 @@ worker 자체 검증:
 - 차단·결측 경로에서 공식 함수 미호출을 spy로 검증
 - fixture 수동 대조: OPM `40 / 200 = 0.2`
 
-남은 게이트:
-
-1. 루트가 reviewer와 tester를 직접 생성한다.
-2. 전체 B diff와 시나리오의 비공허성을 독립 검증한다.
-3. 실제 `data/db/layer1b.db`는 pre-A2 schema이므로 쓰거나 삭제하지 않는다.
-4. fresh A2 L1b가 필요한 실데이터 probe는 별도 사용자 승인 후 안전한 새 경로에서 수행한다.
-5. 사람 검토·승인 후에만 B단계 커밋과 C단계 착수를 결정한다.
+- 독립 reviewer: blocking finding 0
+- 독립 tester: 전체 시나리오 PASS
+- 루트 재검증: 309 passed, Ruff/diff clean
+- 사용자 승인 후 `daa47ff`로 커밋
+- 실제 `data/db/layer1b.db`는 pre-A2 schema이므로 쓰거나 삭제하지 않았다.
+- fresh A2 L1b 실데이터 probe는 별도 승인 후 안전한 새 경로에서 수행한다.
 
 ## 7. C/D/E 실행계획
 
