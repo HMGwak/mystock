@@ -1,1 +1,0 @@
-"""mystock test suite."""

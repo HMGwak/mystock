@@ -4,7 +4,7 @@
 
 브랜치: `refactor/structure-g-h`
 
-현행 코드: `new/` (`src/mystock/`은 폐기 경로)
+현행 코드: repository root의 `mystock/` (`src/mystock/`은 보존 archive 경로)
 
 > **Superseded historical baseline.** 이 문서의 append-only C/D 결과는
 > 2026-08 L2a remediation 이전 상태를 기록한 과거 자료다. 현재 계약, 실행 순서,
@@ -127,12 +127,12 @@
 
 구현:
 
-- `new/mystock/l2a/formulas/profitability.py`
-- `new/mystock/l2a/formulas/solvency.py`
-- `new/mystock/l2a/probe.py`
-- `new/tests/test_l2a_probe.py`
-- `new/tests/fixtures/`
-- `new/tests/test_domain_purity_contract.py`
+- `mystock/l2a/formulas/profitability.py`
+- `mystock/l2a/formulas/solvency.py`
+- `mystock/l2a/probe.py`
+- `tests/test_l2a_probe.py`
+- `tests/fixtures/`
+- `tests/test_domain_purity_contract.py`
 
 최종 검증:
 
@@ -204,7 +204,7 @@ same statement
 - 독립 reviewer가 content fingerprint, 동일 DB 경로, 기존 schema guard 결함 3건을
   발견했고 동일 worker가 수정한 뒤 blocking/high/medium finding 0으로 재감사됐다.
 - 독립 tester 전체 QA와 루트 재검증이 통과했다.
-- `new/` 전체 pytest 317 passed, Ruff와 `git diff --check` clean.
+- repository root 전체 pytest 317 passed, Ruff와 `git diff --check` clean.
 - 실제 API·ingestion·backfill 및 기존 실데이터 DB 쓰기는 수행하지 않았다.
 
 E단계는 범주와 순서만 있고 개별 지표의 L1b 입력·시간 의미·통화·단위·coverage
@@ -218,7 +218,7 @@ E단계는 범주와 순서만 있고 개별 지표의 L1b 입력·시간 의미
 
 - 기능 커밋: `6e46773` (`feat(l2a): 3개 지표 원자 발행 기반 구현`)
 - 결과 문서 커밋: `ad7fd6a` (`docs(l2a): C/D 실행 결과와 E 보류 조건 기록`)
-- 최종 자동 검증: `new/` pytest 317 passed, Ruff clean, `git diff --check` clean
+- 최종 자동 검증: repository root pytest 317 passed, Ruff clean, `git diff --check` clean
 - 구현 지표: OPM, D/E, ROE
 - 외부 API·ingestion·backfill 및 기존 실데이터 DB 쓰기: 수행하지 않음
 - 후속 범위: 사용자 테스트 결과 반영과 E 지표 확장 계획 수립

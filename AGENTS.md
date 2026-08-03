@@ -2,11 +2,10 @@
 
 ## Active project root and commands
 
-- `new/` is the only active code root for this remediation.
+- The repository root is the only active code root.
 - Use Python 3.12+ and `uv`.
 
 ```bash
-cd new
 uv sync
 uv run pytest
 uv run ruff check mystock tests
@@ -62,16 +61,16 @@ External DART/KRX responses
 
 ## Code layout
 
-- `new/mystock/domain/`: pure identifiers and typed values.
-- `new/mystock/reference/`: canonical metric and indicator JSON definitions.
-- `new/mystock/db/ingestion/`: L1a DART/KRX collection and preservation.
-- `new/mystock/db/derive/`: deterministic L1a-to-L1b derivation.
-- `new/mystock/db/storage/`: SQLite connections and physical schemas.
-- `new/mystock/l2a/`: read-only loading, pure calculation, reconciliation,
+- `mystock/domain/`: pure identifiers and typed values.
+- `mystock/reference/`: canonical metric and indicator JSON definitions.
+- `mystock/db/ingestion/`: L1a DART/KRX collection and preservation.
+- `mystock/db/derive/`: deterministic L1a-to-L1b derivation.
+- `mystock/db/storage/`: SQLite connections and physical schemas.
+- `mystock/l2a/`: read-only loading, pure calculation, reconciliation,
   candidate building, and compact reports.
-- `new/mystock/presentation/cli.py`: CLI parsing and concise operator output;
+- `mystock/presentation/cli.py`: CLI parsing and concise operator output;
   domain rules do not belong here.
-- `new/tests/`: deterministic unit, integration, architecture, and CLI tests.
+- `tests/`: deterministic unit, integration, architecture, and CLI tests.
 
 ## Data and security constraints
 

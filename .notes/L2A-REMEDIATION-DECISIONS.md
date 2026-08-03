@@ -254,6 +254,5 @@ activate candidate: data/db/layer2a.db
 
 - `AGENTS.md` becomes the active repository and pipeline structure authority.
 - `docs/architecture.md` is obsolete and approved for deletion.
-- `new/` remains the active project root for this work.
-- Promoting `new/` to the repository root is a separate follow-up after this
-  pipeline work is complete.
+- The repository root is the active project root.
+- The root promotion follow-up was completed after the pipeline work.

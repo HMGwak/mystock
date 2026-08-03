@@ -8,14 +8,13 @@ DART/KRX responses -> L1a preserved facts -> L1b normalized facts
                    -> L2a current indicator snapshot
 ```
 
-The active code root is `new/`. Contributor commands, architecture, layer
+The repository root is the active code root. Contributor commands, architecture, layer
 contracts, data-safety rules, and verification expectations are maintained in
 [`AGENTS.md`](AGENTS.md).
 
 ## Setup and verification
 
 ```bash
-cd new
 uv sync
 uv run pytest
 uv run ruff check mystock tests
@@ -41,12 +40,11 @@ L1b read-only and never reads L1a, raw files, or external APIs.
 ## L2a
 
 The authoritative three-indicator definition map is
-`new/mystock/reference/indicator_map.json`. Formula inputs are immutable typed
+`mystock/reference/indicator_map.json`. Formula inputs are immutable typed
 quantities with explicit units. Results use `ok`, `missing`,
 `not_applicable`, or `invalid_input`.
 
 ```bash
-cd new
 uv run mystock l2a run
 uv run mystock l2a build-candidate
 ```

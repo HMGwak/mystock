@@ -3,7 +3,7 @@
 Status: implemented and independently verified
 Date: 2026-08-03
 Decision source: `.notes/L2A-REMEDIATION-DECISIONS.md`
-Active code root: `new/`
+Active code root: repository root
 
 ## 1. Ownership
 
@@ -209,9 +209,9 @@ Owner: L1b worker
    its own fixed target in Phase D.
 3. Attach L1a using a read-only SQLite URI so accidental L1a writes fail at the
    database boundary.
-4. Rewrite `new/mystock/db/storage/layer1b.sql` with prefix-free names and the
+4. Rewrite `mystock/db/storage/layer1b.sql` with prefix-free names and the
    report-grain `fiscal_period` contract.
-5. Update `new/mystock/db/storage/connection.py`:
+5. Update `mystock/db/storage/connection.py`:
    - writer opener may create/apply L1b schema;
    - schema assertion recognizes only the new complete schema;
    - obsolete or hybrid schemas fail before row mutation.
@@ -236,7 +236,7 @@ Gate:
 
 Owner: L1b worker
 
-1. Refactor `new/mystock/db/derive/fiscal_calendar.py` and related identity
+1. Refactor `mystock/db/derive/fiscal_calendar.py` and related identity
    modules into report-grain fiscal-period normalization.
 2. Use filing-list `report_nm` suffix as direct `period_end` evidence.
 3. Classify fiscal year/quarter using:
@@ -346,7 +346,7 @@ Gate:
 
 Owner: L2a worker
 
-1. Add `new/mystock/reference/indicator_map.json`.
+1. Add `mystock/reference/indicator_map.json`.
 2. Define only:
    - code;
    - short whitelisted formula name;
@@ -457,7 +457,7 @@ Gate:
 
 Owner: L2a worker
 
-1. Update `new/pyproject.toml` to expose the agreed `mystock` command.
+1. Update `pyproject.toml` to expose the agreed `mystock` command.
 2. Add fixed derived settings for `layer1b.next.db`, `layer2a.next.db`,
    `data/logs`, and `data/legacy`.
 3. Add `mystock l2a run` with fixed active `Settings` paths and no DB path
@@ -512,7 +512,7 @@ Gate:
 Owner: root
 
 1. Update `AGENTS.md` to describe:
-   - `new/` as the active root for this work;
+   - the repository root as the active root for this work;
    - physical L1a/L1b/L2a DB separation;
    - prefix-free internal table naming;
    - L1a -> L1b -> L2a boundaries;
@@ -539,7 +539,6 @@ Owner: root, independent reviewers/testers
 Automated verification:
 
 ```bash
-cd new
 uv run pytest
 uv run ruff check mystock tests
 uv run mystock --help
