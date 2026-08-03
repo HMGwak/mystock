@@ -31,7 +31,7 @@ FORMULA_WHITELIST: Mapping[str, Formula] = MappingProxyType(
     }
 )
 _MAP_FIELDS = {"schema_version", "indicators"}
-_INDICATOR_FIELDS = {"code", "formula", "period_policy", "inputs"}
+_INDICATOR_FIELDS = {"code", "abbr", "formula", "period_policy", "inputs"}
 _INPUT_FIELDS = {"table", "column"}
 _PERIOD_POLICIES = {"same_period", "annual_only"}
 
@@ -54,10 +54,15 @@ class InputReference:
 @dataclass(frozen=True, slots=True)
 class IndicatorDefinition:
     code: str
+    abbr: str
     formula: str
     period_policy: PeriodPolicy
     inputs: Mapping[str, InputReference]
-    raw_fields: tuple[str, ...] = ("code", "formula", "period_policy", "inputs")
+    raw_fields: tuple[str, ...] = ("code", "abbr", "formula", "period_policy", "inputs")
+
+    @property
+    def table_name(self) -> str:
+        return f"{self.abbr}_{self.code}"
 
 
 def _fail(code: str, message: str) -> IndicatorMapError:
@@ -93,6 +98,12 @@ def _parse_definition(
         raise _fail("missing_indicator_field", "indicator fields are incomplete")
 
     code = _text(raw["code"], code="invalid_indicator_code", label="code")
+    abbr = _text(raw["abbr"], code="invalid_indicator_abbr", label="abbr")
+    if not abbr.isascii() or not abbr.isupper() or not abbr.isalnum():
+        raise _fail(
+            "invalid_indicator_abbr",
+            "abbr must be uppercase ASCII alphanumeric",
+        )
     formula_name = _text(raw["formula"], code="unknown_formula", label="formula")
     formula = FORMULA_WHITELIST.get(formula_name)
     if formula is None:
@@ -141,6 +152,7 @@ def _parse_definition(
 
     return IndicatorDefinition(
         code=code,
+        abbr=abbr,
         formula=formula_name,
         period_policy=period_policy,
         inputs=MappingProxyType(inputs),
@@ -176,6 +188,9 @@ def load_indicator_map(
     codes = [definition.code for definition in definitions]
     if len(codes) != len(set(codes)):
         raise _fail("duplicate_indicator_code", "indicator codes must be unique")
+    tables = [definition.table_name for definition in definitions]
+    if len(tables) != len(set(tables)):
+        raise _fail("duplicate_indicator_table", "indicator table names must be unique")
     return definitions
 
 

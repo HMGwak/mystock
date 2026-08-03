@@ -262,14 +262,17 @@ def assert_layer2a_schema(conn: sqlite3.Connection) -> None:
             (SCHEMA_DIR / "layer2a.sql").read_text(encoding="utf-8")
         )
         reference = _schema_shape(reference_conn)
-        reference_sql = " ".join(
-            str(
-                reference_conn.execute(
-                    "SELECT sql FROM sqlite_master "
-                    "WHERE type='table' AND name='indicator_value'"
-                ).fetchone()[0]
-            ).split()
-        )
+        reference_sql = {
+            name: " ".join(
+                str(
+                    reference_conn.execute(
+                        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+                        (name,),
+                    ).fetchone()[0]
+                ).split()
+            )
+            for name in reference
+        }
     finally:
         reference_conn.close()
     actual_tables = set(actual)
@@ -279,15 +282,16 @@ def assert_layer2a_schema(conn: sqlite3.Connection) -> None:
         problems.append(
             f"tables expected={sorted(expected_tables)} actual={sorted(actual_tables)}"
         )
-    if actual.get("indicator_value") != reference.get("indicator_value"):
-        problems.append("indicator_value shape")
-    actual_row = conn.execute(
-        "SELECT sql FROM sqlite_master "
-        "WHERE type='table' AND name='indicator_value'"
-    ).fetchone()
-    actual_sql = "" if actual_row is None else " ".join(str(actual_row[0]).split())
-    if actual_sql != reference_sql:
-        problems.append("indicator_value constraints")
+    for table in sorted(expected_tables & actual_tables):
+        if actual.get(table) != reference.get(table):
+            problems.append(f"{table} shape")
+        actual_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+            (table,),
+        ).fetchone()
+        actual_sql = "" if actual_row is None else " ".join(str(actual_row[0]).split())
+        if actual_sql != reference_sql[table]:
+            problems.append(f"{table} constraints")
     if problems:
         raise RuntimeError(
             "layer2a schema is incompatible; use a fresh database path. " + "; ".join(problems)

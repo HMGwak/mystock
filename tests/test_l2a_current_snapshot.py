@@ -57,19 +57,25 @@ def _make_l1b(path: Path, *, is_currency: str = "KRW", bs_currency: str = "KRW")
 
 def _rows(path: Path) -> list[tuple[object, ...]]:
     conn = sqlite3.connect(path)
-    rows = list(
-        conn.execute(
-            """
-            SELECT corp_code,period_end,reprt_code,indicator_code,
-                   value_text,status,reason_code,unit,formula_inputs_json
-            FROM indicator_value
-            ORDER BY corp_code,period_end,reprt_code,indicator_code
-            """
+    tables = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='table' AND name NOT LIKE 'sqlite_%' "
+            "ORDER BY name"
         )
-    )
+    ]
+    rows: list[tuple[object, ...]] = []
+    for table in tables:
+        sql = (
+            "SELECT corp_code, period_end, reprt_code, value_text, status, "
+            f"reason_code, unit, formula_inputs_json FROM [{table}]"
+        )
+        for row in conn.execute(sql):
+            rows.append((row[0], row[1], row[2], table, row[3], row[4], row[5], row[6], row[7]))
     conn.close()
+    rows.sort(key=lambda item: (str(item[0]), str(item[1]), str(item[2]), str(item[3])))
     return rows
-
 
 def test_missing_and_incompatible_l1b_fail_before_l2_write(tmp_path: Path) -> None:
     missing = tmp_path / "missing.db"
@@ -118,9 +124,9 @@ def test_initial_run_and_identical_rerun_preserve_l1b_bytes(tmp_path: Path) -> N
     assert first.status_counts == {"ok": 3}
     assert _hash(source) == before
     assert {row[3] for row in _rows(target)} == {
-        "debt_to_equity_ratio",
-        "operating_profit_margin",
-        "return_on_ending_equity",
+        "DE_debt_to_equity_ratio",
+        "OPM_operating_profit_margin",
+        "ROE_return_on_ending_equity",
     }
 
 
@@ -139,7 +145,7 @@ def test_changed_inputs_update_even_when_output_is_same(tmp_path: Path) -> None:
     conn.close()
 
     result = run_layer2a_paths(source, target)
-    margin = next(row for row in _rows(target) if row[3] == "operating_profit_margin")
+    margin = next(row for row in _rows(target) if row[3] == "OPM_operating_profit_margin")
 
     assert (result.inserted, result.updated, result.unchanged, result.deleted) == (0, 1, 2, 0)
     assert margin[4] == "10"
@@ -157,7 +163,7 @@ def test_missing_mixed_and_unproven_inputs_are_rows_not_run_failures(tmp_path: P
     mixed = run_layer2a_paths(source, target)
     mixed_rows = {row[3]: row for row in _rows(target)}
     assert mixed.status_counts == {"invalid_input": 1, "ok": 2}
-    assert mixed_rows["return_on_ending_equity"][5:8] == (
+    assert mixed_rows["ROE_return_on_ending_equity"][5:8] == (
         "invalid_input",
         "unit_mismatch",
         "%",
@@ -170,7 +176,7 @@ def test_missing_mixed_and_unproven_inputs_are_rows_not_run_failures(tmp_path: P
     unproven = run_layer2a_paths(source, target)
     unproven_rows = {row[3]: row for row in _rows(target)}
     assert unproven.status_counts == {"not_applicable": 1, "ok": 2}
-    assert unproven_rows["return_on_ending_equity"][5:7] == (
+    assert unproven_rows["ROE_return_on_ending_equity"][5:7] == (
         "not_applicable",
         "annual_period_unproven",
     )
@@ -182,7 +188,7 @@ def test_missing_mixed_and_unproven_inputs_are_rows_not_run_failures(tmp_path: P
     missing = run_layer2a_paths(source, target)
     missing_rows = {row[3]: row for row in _rows(target)}
     assert missing.status_counts == {"missing": 2, "ok": 1}
-    assert json.loads(str(missing_rows["operating_profit_margin"][8])) == {
+    assert json.loads(str(missing_rows["OPM_operating_profit_margin"][8])) == {
         "operating_profit": {"unit": "KRW", "value": None},
         "revenue": {"unit": "KRW", "value": None},
     }
@@ -201,7 +207,7 @@ def test_mixed_units_win_over_missing_formula_input(tmp_path: Path) -> None:
     rows = {row[3]: row for row in _rows(target)}
 
     assert result.status_counts == {"invalid_input": 1, "ok": 2}
-    assert rows["return_on_ending_equity"][5:7] == (
+    assert rows["ROE_return_on_ending_equity"][5:7] == (
         "invalid_input",
         "unit_mismatch",
     )
@@ -247,7 +253,7 @@ def test_sqlite_failure_rolls_back_prior_snapshot(tmp_path: Path) -> None:
     conn = sqlite3.connect(target)
     conn.execute(
         """
-        CREATE TRIGGER reject_update BEFORE UPDATE ON indicator_value
+        CREATE TRIGGER reject_update BEFORE UPDATE ON "OPM_operating_profit_margin"
         BEGIN SELECT RAISE(ABORT, 'injected failure'); END
         """
     )
@@ -275,7 +281,7 @@ def test_readonly_snapshot_sees_committed_wal_content(tmp_path: Path) -> None:
         writer.close()
 
     rows = {row[3]: row for row in _rows(target)}
-    assert rows["operating_profit_margin"][4] == "20"
+    assert rows["OPM_operating_profit_margin"][4] == "20"
 
 
 def test_readonly_snapshot_does_not_create_missing_l1b_sidecars(tmp_path: Path) -> None:
@@ -325,7 +331,7 @@ def test_readonly_snapshot_retries_when_wal_appears_during_open(
             writer.close()
 
     rows = {row[3]: row for row in _rows(target)}
-    assert rows["operating_profit_margin"][4] == "20"
+    assert rows["OPM_operating_profit_margin"][4] == "20"
 
 
 def test_existing_l2a_requires_exact_types_and_constraints(tmp_path: Path) -> None:
@@ -335,17 +341,16 @@ def test_existing_l2a_requires_exact_types_and_constraints(tmp_path: Path) -> No
     conn = sqlite3.connect(target)
     conn.execute(
         """
-        CREATE TABLE indicator_value (
+        CREATE TABLE "DE_debt_to_equity_ratio" (
             corp_code INTEGER,
             period_end TEXT,
             reprt_code TEXT,
-            indicator_code TEXT,
             value_text TEXT,
             status TEXT,
             reason_code TEXT,
             unit TEXT,
             formula_inputs_json TEXT,
-            PRIMARY KEY (corp_code, period_end, reprt_code, indicator_code)
+            PRIMARY KEY (corp_code, period_end, reprt_code)
         )
         """
     )

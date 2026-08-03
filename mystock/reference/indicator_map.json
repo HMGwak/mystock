@@ -3,6 +3,7 @@
   "indicators": [
     {
       "code": "operating_profit_margin",
+      "abbr": "OPM",
       "formula": "calculate_operating_profit_margin",
       "period_policy": "same_period",
       "inputs": {
@@ -18,6 +19,7 @@
     },
     {
       "code": "debt_to_equity_ratio",
+      "abbr": "DE",
       "formula": "calculate_debt_to_equity_ratio",
       "period_policy": "same_period",
       "inputs": {
@@ -33,6 +35,7 @@
     },
     {
       "code": "return_on_ending_equity",
+      "abbr": "ROE",
       "formula": "calculate_return_on_ending_equity",
       "period_policy": "annual_only",
       "inputs": {

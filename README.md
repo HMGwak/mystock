@@ -59,10 +59,11 @@ uv run mystock l2a build-candidate
 - Both commands use fixed settings paths and write compact, collision-safe
   JSON reports under `DATA_ROOT/logs/`.
 
-L2a stores exactly one `indicator_value` row per normalized
-report/registered-indicator pair. A successful run atomically inserts,
-updates, preserves, and deletes rows until the database exactly matches the
-current input universe; no append-only run history is retained.
+L2a stores one table per indicator code. Each table keeps exactly one row per
+normalized report identity `(corp_code, period_end, reprt_code)`. A successful
+run atomically inserts, updates, preserves, and deletes rows until every
+indicator table matches the current input universe; no append-only run history
+is retained.
 
 ## Safety
 

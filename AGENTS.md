@@ -50,10 +50,13 @@ External DART/KRX responses
   source. Python contains only the static executable formula whitelist.
 - Formula code accepts immutable typed quantities and is free of SQLite,
   filesystem, network, environment, and clock access.
-- L2a contains only `indicator_value`, keyed by
-  `(corp_code, period_end, reprt_code, indicator_code)`.
+- L2a contains one table per indicator from `indicator_map.json`, named
+  `{ABBR}_{code}` with uppercase abbreviation prefix
+  (`DE_debt_to_equity_ratio`, `OPM_operating_profit_margin`,
+  `ROE_return_on_ending_equity`), each keyed by
+  `(corp_code, period_end, reprt_code)`.
 - An L2a run calculates in memory, then atomically inserts, updates, preserves,
-  and deletes rows so the table exactly matches the current report/indicator
+  and deletes rows so every indicator table exactly matches the current report
   universe. It does not preserve append-only run history.
 - Status values are `ok`, `missing`, `not_applicable`, and `invalid_input`.
   Percentages are stored at display scale with explicit unit and canonical

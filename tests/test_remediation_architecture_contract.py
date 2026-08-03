@@ -23,19 +23,24 @@ EXPECTED_L1B_TABLES = {
     "meta",
     "price_daily",
 }
-EXPECTED_L2A_TABLES = {"indicator_value"}
+EXPECTED_L2A_TABLES = {
+    "DE_debt_to_equity_ratio",
+    "OPM_operating_profit_margin",
+    "ROE_return_on_ending_equity",
+}
 FORBIDDEN_IO_IMPORTS = {"httpx", "pathlib", "requests", "sqlite3", "urllib"}
 
 
 def _schema_tables(path: Path) -> set[str]:
     sql = path.read_text(encoding="utf-8")
-    return set(
-        re.findall(
-            r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([A-Za-z0-9_]+)",
-            sql,
-            flags=re.IGNORECASE,
-        )
+    names: set[str] = set()
+    pattern = re.compile(
+        r'CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))',
+        flags=re.IGNORECASE,
     )
+    for quoted, plain in pattern.findall(sql):
+        names.add(quoted or plain)
+    return names
 
 
 def _import_roots(path: Path) -> set[str]:

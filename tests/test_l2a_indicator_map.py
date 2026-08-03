@@ -38,6 +38,7 @@ def _valid_payload() -> dict[str, Any]:
         "indicators": [
             {
                 "code": "operating_profit_margin",
+                "abbr": "OPM",
                 "formula": "calculate_operating_profit_margin",
                 "period_policy": "same_period",
                 "inputs": {
@@ -69,7 +70,8 @@ def test_shipped_map_is_the_exact_authoritative_scope(tmp_path: Path) -> None:
         "return_on_ending_equity",
     }
     assert all(
-        set(definition.raw_fields) == {"code", "formula", "period_policy", "inputs"}
+        set(definition.raw_fields)
+        == {"code", "abbr", "formula", "period_policy", "inputs"}
         for definition in definitions
     )
     assert all(

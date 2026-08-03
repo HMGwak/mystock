@@ -19,6 +19,7 @@ class SnapshotValue:
     period_end: str
     reprt_code: str
     indicator_code: str
+    table_name: str
     value_text: str | None
     status: str
     reason_code: str | None
@@ -31,7 +32,7 @@ class SnapshotValue:
             self.corp_code,
             self.period_end,
             self.reprt_code,
-            self.indicator_code,
+            self.table_name,
         )
 
     @property
@@ -128,6 +129,7 @@ def _calculate(
         period_end=report.period_end,
         reprt_code=report.reprt_code,
         indicator_code=definition.code,
+        table_name=definition.table_name,
         value_text=result.value_text,
         status=result.status,
         reason_code=result.reason_code,
