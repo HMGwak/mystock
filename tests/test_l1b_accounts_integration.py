@@ -3,10 +3,10 @@ from pathlib import Path
 
 import pytest
 
-from mystock.db.derive.accounts import derive_accounts
-from mystock.db.derive.filing import derive_filing
-from mystock.db.ingestion.dart.load import load_company, load_filing_page, load_financials
-from mystock.db.storage.connection import open_layer1a, open_layer1b
+from mystock.l1a.dart.load import load_company, load_filing_page, load_financials
+from mystock.l1b.accounts import derive_accounts
+from mystock.l1b.filing import derive_filing
+from mystock.manage.connection import open_layer1a, open_layer1b
 
 
 def _company() -> dict[str, str]:

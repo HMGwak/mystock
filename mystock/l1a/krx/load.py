@@ -14,7 +14,7 @@ import sqlite3
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from mystock.db.ingestion.krx.client import FIELDS, Market, Row
+from mystock.l1a.krx.client import FIELDS, Market, Row
 
 # Vendor field -> column. Lowercasing is the whole transformation.
 COLUMNS: tuple[str, ...] = tuple(field.lower() for field in FIELDS)

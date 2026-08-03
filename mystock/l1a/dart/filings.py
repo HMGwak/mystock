@@ -8,9 +8,9 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from mystock.db.ingestion.dart import raw as dart_raw
-from mystock.db.ingestion.dart.client import DartClient, DartQuotaExhausted
-from mystock.db.ingestion.dart.load import load_filing_page
+from mystock.l1a.dart import raw as dart_raw
+from mystock.l1a.dart.client import DartClient, DartQuotaExhausted
+from mystock.l1a.dart.load import load_filing_page
 
 PAGE_COUNT = 100
 

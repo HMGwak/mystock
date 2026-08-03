@@ -19,11 +19,15 @@ uv sync
 uv run pytest
 uv run ruff check mystock tests
 uv run mystock --help
+uv run mystock dart verify --help
 uv run mystock l2a --help
 ```
 
 Real API tests are opt-in with `MYSTOCK_REAL=1`. Do not run ingestion,
 refetch, reload, or backfill without explicit approval.
+
+`uv run mystock dart verify` performs a read-only losslessness check between
+preserved DART source responses and the corresponding Layer 1a tables.
 
 ## Physical databases
 

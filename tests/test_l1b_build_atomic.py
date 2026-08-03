@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mystock.db.storage.connection import open_layer1a, open_layer1b
-from mystock.presentation import cli
+import mystock.cli as cli
+from mystock.manage.connection import open_layer1a, open_layer1b
 
 
 def test_l1b_build_rolls_back_earlier_steps_when_a_later_step_fails(

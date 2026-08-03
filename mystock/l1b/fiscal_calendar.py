@@ -8,7 +8,6 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
-from mystock.db.derive import attached_layer1a, l1b_write_transaction
 from mystock.domain.periodic_report_identity import (
     FiscalPeriodResolution,
     FiscalReport,
@@ -16,6 +15,7 @@ from mystock.domain.periodic_report_identity import (
     parse_report_suffix,
     resolve_fiscal_periods,
 )
+from mystock.l1b import attached_layer1a, l1b_write_transaction
 
 _REPORT_CODES = frozenset({"11013", "11012", "11014", "11011"})
 

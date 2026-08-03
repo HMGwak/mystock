@@ -1,7 +1,6 @@
 """Load DART responses into layer1a.db.
 
-Three different resume/write patterns, one per endpoint's real semantics
-(see docs/plan for why they differ):
+Three different resume/write patterns reflect each endpoint's real semantics:
 
   dart_corp     latest-per-corp_code, only rewritten when modify_date changes
   dart_company  a new row every fetch (history is the point)
@@ -18,7 +17,7 @@ import json
 import sqlite3
 from datetime import UTC, date, datetime
 
-from mystock.db.ingestion.dart.client import (
+from mystock.l1a.dart.client import (
     COMPANY_FIELDS,
     CORP_FIELDS,
     FILING_FIELDS,

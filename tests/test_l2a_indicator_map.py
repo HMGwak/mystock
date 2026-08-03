@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from mystock.db.storage.connection import open_layer1b
 from mystock.domain.amounts import Quantity
 from mystock.l2a.registry import (
     IndicatorMapError,
@@ -18,6 +17,7 @@ from mystock.l2a.registry import (
     load_indicator_map,
     load_indicator_map_for_connection,
 )
+from mystock.manage.connection import open_layer1b
 
 L1B_COLUMNS = {
     "fs_bs": {"corp_code", "period_end", "reprt_code", "total_liabilities", "total_equity"},

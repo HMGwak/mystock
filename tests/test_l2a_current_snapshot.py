@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from mystock.db.storage import connection
-from mystock.db.storage.connection import open_layer1b
 from mystock.l2a import runner
 from mystock.l2a.runner import L2aRunError, build_layer2a_candidate, run_layer2a_paths
+from mystock.manage import connection
+from mystock.manage.connection import open_layer1b
 
 
 def _hash(path: Path) -> str:

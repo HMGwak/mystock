@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from mystock.db.derive import candidate
-from mystock.db.storage.connection import open_layer1a, open_layer1b
+from mystock.l1b import candidate
+from mystock.manage.connection import open_layer1a, open_layer1b
 
 
 def _sha256(path: Path) -> str:

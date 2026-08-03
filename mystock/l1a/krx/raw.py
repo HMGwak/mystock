@@ -17,7 +17,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-from mystock.db.ingestion.krx.client import Market, Row, parse_rows
+from mystock.l1a.krx.client import Market, Row, parse_rows
 
 
 def raw_path(krx_raw_dir: Path, market: Market, bas_dd: date) -> Path:

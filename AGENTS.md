@@ -63,13 +63,15 @@ External DART/KRX responses
 
 - `mystock/domain/`: pure identifiers and typed values.
 - `mystock/reference/`: canonical metric and indicator JSON definitions.
-- `mystock/db/ingestion/`: L1a DART/KRX collection and preservation.
-- `mystock/db/derive/`: deterministic L1a-to-L1b derivation.
-- `mystock/db/storage/`: SQLite connections and physical schemas.
+- `mystock/l1a/`: DART/KRX collection and preserved-source verification.
+- `mystock/l1b/`: deterministic L1a-to-L1b derivation.
+- `mystock/manage/`: SQLite connections and physical schemas.
 - `mystock/l2a/`: read-only loading, pure calculation, reconciliation,
   candidate building, and compact reports.
-- `mystock/presentation/cli.py`: CLI parsing and concise operator output;
-  domain rules do not belong here.
+- `mystock/cli.py`: CLI parsing and concise operator output; domain rules do
+  not belong here.
+- `scripts/`: disposable one-time or short-lived automation only; persistent
+  workflows and pipeline operations belong in `mystock/` and the supported CLI.
 - `tests/`: deterministic unit, integration, architecture, and CLI tests.
 
 ## Data and security constraints

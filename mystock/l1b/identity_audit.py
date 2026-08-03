@@ -8,15 +8,15 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from mystock.db.derive import attached_layer1a, l1b_write_transaction
-from mystock.db.derive.fiscal_calendar import (
-    FiscalCalendarAnalysis,
-    _analyze_attached,
-    _evidence_json,
-)
 from mystock.domain.periodic_report_identity import (
     UnresolvedFiscalPeriod,
     parse_report_suffix,
+)
+from mystock.l1b import attached_layer1a, l1b_write_transaction
+from mystock.l1b.fiscal_calendar import (
+    FiscalCalendarAnalysis,
+    _analyze_attached,
+    _evidence_json,
 )
 
 DETECTOR_VERSION = "fiscal-period-v2"

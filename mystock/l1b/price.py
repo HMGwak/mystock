@@ -11,7 +11,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from mystock.db.derive import attached_layer1a, l1b_write_transaction
+from mystock.l1b import attached_layer1a, l1b_write_transaction
 
 _UPSERT_SQL = """
 INSERT INTO price_daily (

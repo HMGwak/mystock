@@ -23,16 +23,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from mystock.db.ingestion.dart import raw as dart_raw
-from mystock.db.ingestion.dart.client import (
+from mystock.l1a.dart import raw as dart_raw
+from mystock.l1a.dart.client import (
     DartClient,
     DartQuotaExhausted,
     FsDiv,
     ReportCode,
     Row,
 )
-from mystock.db.ingestion.dart.load import load_financials
-from mystock.db.ingestion.dart.reconcile import FinancialFreshnessFinding
+from mystock.l1a.dart.load import load_financials
+from mystock.l1a.dart.reconcile import FinancialFreshnessFinding
 
 REPORT_CODES: tuple[ReportCode, ...] = ("11011", "11012", "11013", "11014")
 

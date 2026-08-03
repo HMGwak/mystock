@@ -10,8 +10,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mystock.db.ingestion.krx import raw
-from mystock.db.ingestion.krx.client import (
+from mystock.l1a.krx import raw
+from mystock.l1a.krx.client import (
     ENDPOINTS,
     FIELDS,
     KrxAuthError,
@@ -22,13 +22,13 @@ from mystock.db.ingestion.krx.client import (
     params_for,
     parse_rows,
 )
-from mystock.db.ingestion.krx.load import (
+from mystock.l1a.krx.load import (
     COLUMNS,
     already_loaded,
     load_day,
     params_json,
 )
-from mystock.db.storage.connection import open_layer1a
+from mystock.manage.connection import open_layer1a
 
 DAY = date(2026, 7, 30)
 

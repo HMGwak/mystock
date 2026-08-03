@@ -51,18 +51,18 @@ def _import_roots(path: Path) -> set[str]:
 
 def test_characterization_shipped_schemas_declare_tables() -> None:
     """Retain the current invariant that both shipped schemas are nonempty."""
-    storage = PACKAGE_ROOT / "db" / "storage"
+    storage = PACKAGE_ROOT / "manage"
     assert _schema_tables(storage / "layer1b.sql")
     assert _schema_tables(storage / "layer2a.sql")
 
 
 def test_l1b_schema_uses_exact_prefix_free_table_set() -> None:
-    storage = PACKAGE_ROOT / "db" / "storage"
+    storage = PACKAGE_ROOT / "manage"
     assert _schema_tables(storage / "layer1b.sql") == EXPECTED_L1B_TABLES
 
 
 def test_l2a_schema_contains_only_current_indicator_snapshot() -> None:
-    storage = PACKAGE_ROOT / "db" / "storage"
+    storage = PACKAGE_ROOT / "manage"
     assert _schema_tables(storage / "layer2a.sql") == EXPECTED_L2A_TABLES
 
 

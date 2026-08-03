@@ -12,7 +12,6 @@ import calendar
 import sqlite3
 from pathlib import Path
 
-from mystock.db.derive import attached_layer1a, l1b_write_transaction
 from mystock.domain.periodic_report_identity import (
     ReportIdentity,
     correction_kind,
@@ -20,6 +19,7 @@ from mystock.domain.periodic_report_identity import (
     parse_report_suffix,
     resolve_identity,
 )
+from mystock.l1b import attached_layer1a, l1b_write_transaction
 
 
 def _date_iso(value: str | None) -> str | None:

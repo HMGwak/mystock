@@ -7,7 +7,11 @@ import tempfile
 from pathlib import Path
 
 from mystock.config import Settings
-from mystock.db.storage.connection import (
+from mystock.l2a.context import SnapshotValue, calculate_snapshot
+from mystock.l2a.loader import load_l1b_snapshot
+from mystock.l2a.publisher import ReconcileResult, reconcile_snapshot
+from mystock.l2a.registry import MAP_PATH, load_indicator_map_for_connection
+from mystock.manage.connection import (
     apply_schema,
     assert_layer1b_a2_schema,
     assert_layer2a_schema,
@@ -15,10 +19,6 @@ from mystock.db.storage.connection import (
     connect_layer1b_readonly,
     open_layer2a,
 )
-from mystock.l2a.context import SnapshotValue, calculate_snapshot
-from mystock.l2a.loader import load_l1b_snapshot
-from mystock.l2a.publisher import ReconcileResult, reconcile_snapshot
-from mystock.l2a.registry import MAP_PATH, load_indicator_map_for_connection
 
 
 class L2aRunError(RuntimeError):

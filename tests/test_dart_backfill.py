@@ -7,16 +7,16 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mystock.db.ingestion.dart.backfill import (
+from mystock.l1a.dart.backfill import (
     attempted_fs_divs,
     backfill_year,
     has_report,
     listed_corp_codes,
     refetch_stale,
 )
-from mystock.db.ingestion.dart.client import DartClient, Row
-from mystock.db.ingestion.dart.reconcile import FinancialFreshnessFinding
-from mystock.db.storage.connection import open_layer1a
+from mystock.l1a.dart.client import DartClient, Row
+from mystock.l1a.dart.reconcile import FinancialFreshnessFinding
+from mystock.manage.connection import open_layer1a
 
 CORP_A = "00100258"  # never has data, both CFS/OFS always 013
 CORP_B = "00101257"  # OFS has real data

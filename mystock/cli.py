@@ -14,7 +14,7 @@
 
 ``krx update`` fetches straight into the DB - no raw file is written, and each
 market-day is verified against the DB right after it is written (see
-``mystock.db.ingestion.krx.load.verify_day``). It starts from the last date
+``mystock.l1a.krx.load.verify_day``). It starts from the last date
 already in ``krx_daily_quote`` (inclusive - a prior run dying mid-day still
 gets closed for free since load_day upserts).
 
@@ -25,7 +25,7 @@ trigger by accident.
 ``dart backfill`` falls back from DART_API_KEY to DART_API_KEY_2 (if set) the
 moment the first key reports its daily quota exhausted (020); already-settled
 combinations are skipped for free on rerun (see
-``mystock.db.ingestion.dart.backfill``'s docstring), which is what makes a
+``mystock.l1a.dart.backfill``'s docstring), which is what makes a
 multi-day backfill just "run the same command again tomorrow".
 
 ``dart filings-update`` is the watermark-driven "update" for the filing list
@@ -49,17 +49,9 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from mystock.config import Settings
-from mystock.db.derive import attached_layer1a
-from mystock.db.derive.accounts import derive_accounts
-from mystock.db.derive.corporation import derive_corporation
-from mystock.db.derive.filing import derive_filing
-from mystock.db.derive.fiscal_calendar import derive_fiscal_calendar
-from mystock.db.derive.identity_audit import derive_identity_audit
-from mystock.db.derive.market_cap import derive_market_cap
-from mystock.db.derive.price import derive_price
-from mystock.db.ingestion.dart import raw as dart_raw
-from mystock.db.ingestion.dart.backfill import BackfillResult, backfill_year, refetch_stale
-from mystock.db.ingestion.dart.client import (
+from mystock.l1a.dart import raw as dart_raw
+from mystock.l1a.dart.backfill import BackfillResult, backfill_year, refetch_stale
+from mystock.l1a.dart.client import (
     COMPANY_FIELDS,
     FILING_FIELDS,
     FINANCIAL_FIELDS,
@@ -69,21 +61,29 @@ from mystock.db.ingestion.dart.client import (
     parse_flat_envelope,
     parse_list_envelope,
 )
-from mystock.db.ingestion.dart.filings import FilingCollectionResult, collect_filings
-from mystock.db.ingestion.dart.load import (
+from mystock.l1a.dart.filings import FilingCollectionResult, collect_filings
+from mystock.l1a.dart.load import (
     load_company,
     load_corp_list,
     load_filing_page,
     load_financials,
 )
-from mystock.db.ingestion.dart.reconcile import (
+from mystock.l1a.dart.reconcile import (
     ReconciliationResult,
     financial_freshness_audit,
     reconcile_year,
 )
-from mystock.db.ingestion.krx.client import MARKETS, KrxAuthError, KrxClient, KrxError
-from mystock.db.ingestion.krx.load import load_day, verify_day
-from mystock.db.storage.connection import assert_layer1b_a2_schema, open_layer1a, open_layer1b
+from mystock.l1a.dart.verify import verify_all
+from mystock.l1a.krx.client import MARKETS, KrxAuthError, KrxClient, KrxError
+from mystock.l1a.krx.load import load_day, verify_day
+from mystock.l1b import attached_layer1a
+from mystock.l1b.accounts import derive_accounts
+from mystock.l1b.corporation import derive_corporation
+from mystock.l1b.filing import derive_filing
+from mystock.l1b.fiscal_calendar import derive_fiscal_calendar
+from mystock.l1b.identity_audit import derive_identity_audit
+from mystock.l1b.market_cap import derive_market_cap
+from mystock.l1b.price import derive_price
 from mystock.l2a.publisher import ReconcileResult
 from mystock.l2a.reports import (
     iso_timestamp,
@@ -92,11 +92,28 @@ from mystock.l2a.reports import (
     utcnow,
 )
 from mystock.l2a.runner import build_layer2a_candidate, run_layer2a
+from mystock.manage.connection import assert_layer1b_a2_schema, open_layer1a, open_layer1b
 
 KST = ZoneInfo("Asia/Seoul")
 
 # Flip to True to let "krx replace" actually run - see module docstring.
 _KRX_REPLACE_ENABLED = False
+_DART_VERIFY_GROUPS = frozenset({"corp", "company", "financials"})
+
+
+def _dart_verify_skip(value: str) -> frozenset[str]:
+    groups = frozenset(part.strip() for part in value.split(",") if part.strip())
+    unknown = groups - _DART_VERIFY_GROUPS
+    if unknown:
+        allowed = ",".join(sorted(_DART_VERIFY_GROUPS))
+        raise argparse.ArgumentTypeError(
+            f"unknown DART verification group: {','.join(sorted(unknown))}; allowed: {allowed}"
+        )
+    return groups
+
+
+def _cmd_dart_verify(args: argparse.Namespace) -> int:
+    return 0 if verify_all(Settings(), args.skip) else 1
 
 
 def _iso_date(text: str) -> date:
@@ -841,6 +858,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-calls", type=int, default=None, help="이번 실행의 총 API 호출 상한 (모든 키 합산)"
     )
     dart_refetch_stale.set_defaults(func=_cmd_dart_refetch_stale)
+
+    dart_verify = dart_sub.add_parser(
+        "verify",
+        help="DART 원본 응답과 L1a 테이블의 무손실 보존 검증",
+    )
+    dart_verify.add_argument(
+        "--skip",
+        type=_dart_verify_skip,
+        default=frozenset(),
+        help="검증에서 제외할 그룹 (corp,company,financials; 쉼표 구분)",
+    )
+    dart_verify.set_defaults(func=_cmd_dart_verify)
 
     l1b = sub.add_parser("l1b", help="Layer 1b (파생 DB)")
     l1b_sub = l1b.add_subparsers(dest="l1b_command", required=True)

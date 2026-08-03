@@ -17,11 +17,11 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
-from mystock.db.derive import attached_layer1a, l1b_write_transaction
-from mystock.db.storage.connection import assert_layer1b_a2_schema
 from mystock.domain.period import period_months, period_start
+from mystock.l1b import attached_layer1a, l1b_write_transaction
+from mystock.manage.connection import assert_layer1b_a2_schema
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = Path(__file__).resolve().parents[1]
 _MAP_PATH = _ROOT / "reference" / "account_map.json"
 _DETECTOR_VERSION = "a2-financial-freshness-v1"
 _BS_COLUMNS = (

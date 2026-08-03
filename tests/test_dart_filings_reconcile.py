@@ -8,13 +8,13 @@ from types import SimpleNamespace
 
 import httpx
 
-from mystock.db.ingestion.dart import raw as dart_raw
-from mystock.db.ingestion.dart.client import DartClient, Row
-from mystock.db.ingestion.dart.filings import collect_filings, three_month_windows
-from mystock.db.ingestion.dart.load import load_corp_list, load_filing_page, load_financials
-from mystock.db.ingestion.dart.reconcile import financial_freshness_audit, reconcile_year
-from mystock.db.storage.connection import open_layer1a
-from mystock.presentation import cli
+import mystock.cli as cli
+from mystock.l1a.dart import raw as dart_raw
+from mystock.l1a.dart.client import DartClient, Row
+from mystock.l1a.dart.filings import collect_filings, three_month_windows
+from mystock.l1a.dart.load import load_corp_list, load_filing_page, load_financials
+from mystock.l1a.dart.reconcile import financial_freshness_audit, reconcile_year
+from mystock.manage.connection import open_layer1a
 
 
 def _list_body(rows: list[Row], *, total_page: int | str | None = None) -> bytes:

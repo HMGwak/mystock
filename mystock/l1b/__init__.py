@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from mystock.db.storage.connection import sqlite_uri
+from mystock.manage.connection import sqlite_uri
 
 
 @contextmanager

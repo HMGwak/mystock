@@ -1,4 +1,4 @@
-from mystock.db.derive.filing import _classify
+from mystock.l1b.filing import _classify
 
 
 def test_all_correction_kinds_are_classified() -> None:

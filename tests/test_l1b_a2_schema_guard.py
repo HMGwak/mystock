@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from mystock.db.derive.accounts import derive_accounts
-from mystock.db.storage.connection import (
+from mystock.l1b.accounts import derive_accounts
+from mystock.manage.connection import (
     SCHEMA_DIR,
     assert_layer1b_a2_schema,
     open_layer1b,

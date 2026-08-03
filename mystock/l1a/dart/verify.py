@@ -1,38 +1,40 @@
-"""Prove dart_corp / dart_company / dart_financial_row lost nothing.
+"""Prove DART Layer 1a tables preserve their source responses losslessly.
 
 All files, all records, all fields for these three endpoints. dart_filing
 (list.json) is not covered here - reconcile_year/financial_freshness_audit in
-mystock.db.ingestion.dart.reconcile are its consistency checks instead.
+mystock.l1a.dart.reconcile are its consistency checks instead.
 
-    uv run python scripts/verify_dart_l1a.py [--skip corp,company,financials]
+Use ``mystock dart verify`` to run the verification.
 """
 
 from __future__ import annotations
 
-import argparse
-import sys
 import time
 import zipfile
-from pathlib import Path
+from collections.abc import Sequence
 from xml.etree import ElementTree
+from xml.etree.ElementTree import Element
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from mystock.config import Settings  # noqa: E402
-from mystock.db.ingestion.dart import raw  # noqa: E402
-from mystock.db.ingestion.dart.client import (  # noqa: E402
+from mystock.config import Settings
+from mystock.l1a.dart import raw
+from mystock.l1a.dart.client import (
     COMPANY_FIELDS,
     CORP_FIELDS,
     FINANCIAL_FIELDS,
     parse_envelope,
     parse_flat_envelope,
 )
-from mystock.db.storage.connection import connect  # noqa: E402
+from mystock.manage.connection import connect
 
 MAX_REPORTED = 20
 
 
-def _report(label: str, checked: int, missing: list, mismatches: list) -> bool:
+def _report(
+    label: str,
+    checked: int,
+    missing: Sequence[object],
+    mismatches: Sequence[object],
+) -> bool:
     print(f"\n--- {label} ---")
     print(f"records checked: {checked:,}")
     print(f"missing        : {len(missing)}")
@@ -43,6 +45,13 @@ def _report(label: str, checked: int, missing: list, mismatches: list) -> bool:
             for item in items[:MAX_REPORTED]:
                 print(f"    {item}")
     return not missing and not mismatches
+
+
+def _xml_text(element: Element, field: str) -> str:
+    child = element.find(field)
+    if child is None:
+        raise ValueError(f"missing {field} in DART corporation response")
+    return child.text or ""
 
 
 def verify_corp(settings: Settings) -> bool:
@@ -64,11 +73,8 @@ def verify_corp(settings: Settings) -> bool:
                 root = ElementTree.fromstring(archive.read("CORPCODE.xml"))
             for element in root.findall("list"):
                 checked += 1
-                code = element.find("corp_code").text
-                expected = tuple(
-                    element.find(f).text if element.find(f).text is not None else ""
-                    for f in CORP_FIELDS[1:]
-                )
+                code = _xml_text(element, "corp_code")
+                expected = tuple(_xml_text(element, field) for field in CORP_FIELDS[1:])
                 if code not in db:
                     if len(missing) < MAX_REPORTED:
                         missing.append(code)
@@ -168,14 +174,9 @@ def verify_financials(settings: Settings) -> bool:
         conn.close()
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--skip", default="", help="comma-separated: corp,company,financials")
-    args = parser.parse_args()
-    skip = set(args.skip.split(",")) if args.skip else set()
-
-    settings = Settings()
-    results = []
+def verify_all(settings: Settings, skip: frozenset[str] = frozenset()) -> bool:
+    """Verify every enabled DART source family against Layer 1a."""
+    results: list[bool] = []
     if "corp" not in skip:
         results.append(verify_corp(settings))
     if "company" not in skip:
@@ -185,8 +186,4 @@ def main() -> int:
 
     ok = all(results)
     print("\nLOSSLESS" if ok else "\nMISMATCHES FOUND")
-    return 0 if ok else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    return ok

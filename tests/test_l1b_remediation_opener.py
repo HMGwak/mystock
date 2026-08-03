@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from mystock.db.derive import attached_layer1a
-from mystock.db.storage.connection import open_layer1b
+from mystock.l1b import attached_layer1a
+from mystock.manage.connection import open_layer1b
 
 EXPECTED_TABLES = {
     "corp",

@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mystock.db.ingestion.dart.client import (
+from mystock.l1a.dart.client import (
     COMPANY_FIELDS,
     CORP_FIELDS,
     FINANCIAL_FIELDS,
@@ -23,13 +23,13 @@ from mystock.db.ingestion.dart.client import (
     parse_envelope,
     parse_flat_envelope,
 )
-from mystock.db.ingestion.dart.load import (
+from mystock.l1a.dart.load import (
     known_rcept_no,
     load_company,
     load_corp_list,
     load_financials,
 )
-from mystock.db.storage.connection import open_layer1a
+from mystock.manage.connection import open_layer1a
 
 DAY = date(2026, 7, 31)
 

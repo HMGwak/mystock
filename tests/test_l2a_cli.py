@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 
+import mystock.cli as cli
 from mystock.config import Settings
-from mystock.db.storage.connection import open_layer1b
 from mystock.l2a.registry import IndicatorMapError
-from mystock.presentation import cli
+from mystock.manage.connection import open_layer1b
 
 FIXED_TIME = datetime(2026, 8, 3, 1, 2, 3, tzinfo=UTC)
 
