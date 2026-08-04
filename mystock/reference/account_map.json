@@ -1,5 +1,5 @@
 {
-  "version": "5",
+  "version": "6",
   "columns": {
     "total_assets": {
       "statement": "BS",
@@ -383,5 +383,8 @@
         "6. 사채"
       ]
     }
+  },
+  "id_prefix_aliases": {
+    "ifrs-full_": "ifrs_"
   }
 }

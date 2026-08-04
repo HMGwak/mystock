@@ -149,7 +149,7 @@ def test_accounts_cfs_choice_priority_metadata_and_idempotency(tmp_path: Path) -
     assert derive_accounts(l1b, tmp_path / "a.db") == 3
     assert (
         l1b.execute("SELECT value FROM meta WHERE key='account_map_version'").fetchone()[0]
-        == "5"
+        == "6"
     )
     l1a.close()
     l1b.close()

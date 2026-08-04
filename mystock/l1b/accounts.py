@@ -141,11 +141,19 @@ def _ord(row: sqlite3.Row) -> tuple[int, int]:
 
 
 def _mapped(
-    rows: list[sqlite3.Row], name: str, spec: dict[str, Any]
+    rows: list[sqlite3.Row], name: str, spec: dict[str, Any], mapping: dict[str, Any]
 ) -> tuple[Any, str | None, list[Any]]:
     ids = [
         str(value) for value in spec["account_ids"] if value and value != _NONSTANDARD_ACCOUNT_ID
     ]
+    aliases = mapping.get("id_prefix_aliases", {})
+    if aliases:
+        legacy = set()
+        for aid in ids:
+            for new_prefix, old_prefix in aliases.items():
+                if aid.startswith(new_prefix):
+                    legacy.add(old_prefix + aid[len(new_prefix):])
+        ids = ids + sorted(legacy)
     candidates = [row for row in rows if row["account_id"] in ids]
     fallback = False
     if not candidates:
@@ -498,7 +506,7 @@ def _derive_one(
         spec = mapping["columns"].get(name)
         if not spec:
             raise ValueError(f"account map is missing required column: {name}")
-        value, sj_div, conflict = _mapped(rows, name, spec)
+        value, sj_div, conflict = _mapped(rows, name, spec, mapping)
         if conflict:
             mapping_conflicts[name] = conflict
         values[name] = value
@@ -510,7 +518,9 @@ def _derive_one(
             if first["fs_div"] == "CFS"
             else "ifrs-full_ProfitLoss"
         )
-        parent, _sj_div, conflict = _mapped(rows, "net_income_parent", {"account_ids": [parent_id]})
+        parent, _sj_div, conflict = _mapped(
+            rows, "net_income_parent", {"account_ids": [parent_id]}, mapping
+        )
         if conflict:
             raise ValueError(
                 f"conflicting values for net_income_parent at receipt={first['rcept_no']!r}"
