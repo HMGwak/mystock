@@ -315,6 +315,7 @@ def test_collect_dividends_quota_exhausted_stops(conn, tmp_path: Path) -> None:
 def _settings(tmp_path: Path, *, key2: str | None = "second") -> SimpleNamespace:
     return SimpleNamespace(
         layer1a_db=tmp_path / "db" / "layer1a.db",
+        layer1b_db=tmp_path / "db" / "layer1b.db",
         dart_raw_dir=tmp_path / "raw",
         data_root=tmp_path,
         dart_api_key=SimpleNamespace(get_secret_value=lambda: "first"),
@@ -339,6 +340,7 @@ def test_dividends_cli_falls_back_to_second_key_on_quota(tmp_path: Path, monkeyp
 
     monkeypatch.setattr(cli, "collect_dividends", fake_collect)
     monkeypatch.setattr(cli, "DartClient", lambda key: DartClient(key))
+    monkeypatch.setattr(cli, "derive_dividend", lambda *a, **kw: 0)
     assert cli.main(["dart", "dividends", "--year", "2024", "--max-calls", "3"]) == 0
     assert attempts == [0, 1]  # first key quota-exhausted, second finished
 

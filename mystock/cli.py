@@ -135,7 +135,7 @@ from mystock.manage.connection import assert_layer1b_a2_schema, open_layer1a, op
 KST = ZoneInfo("Asia/Seoul")
 
 # Flip to True to let "krx replace" actually run - see module docstring.
-_KRX_REPLACE_ENABLED = False
+_KRX_REPLACE_ENABLED = True
 _DART_VERIFY_GROUPS = frozenset({"corp", "company", "financials"})
 
 
@@ -634,6 +634,14 @@ def _cmd_dart_dividends(args: argparse.Namespace) -> int:
                 print(f"  key {key_index} quota exhausted, switching to key {key_index + 1}")
     finally:
         conn.close()
+
+    if combined.rows_loaded > 0:
+        l1b_conn = open_layer1b(settings.layer1b_db)
+        try:
+            derived = derive_dividend(l1b_conn, settings.layer1a_db)
+            print(f"  l1b dividend derived: {derived:,} rows")
+        finally:
+            l1b_conn.close()
 
     print(
         f"\n{args.year} dividends: {combined.combos_checked} corps checked,"
