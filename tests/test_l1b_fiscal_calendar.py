@@ -38,8 +38,9 @@ def _filing(
     )
     conn.execute(
         "INSERT INTO dart_financial_row "
-        "(fetch_id, response_pos, fs_div, rcept_no, reprt_code, bsns_year, corp_code) "
-        "VALUES (?, 0, 'CFS', ?, ?, ?, ?)",
+        "(fetch_id, response_pos, fs_div, rcept_no, reprt_code, bsns_year, corp_code,"
+        " account_pk) "
+        "VALUES (?, 0, 'CFS', ?, ?, ?, ?, (SELECT account_pk FROM dart_account LIMIT 1))",
         (_fetch(conn, "fnltt.json", receipt), receipt, code, year, corp_code),
     )
 
@@ -49,6 +50,10 @@ def _databases(
 ) -> tuple[sqlite3.Connection, sqlite3.Connection, Path]:
     source_path = tmp_path / "layer1a.db"
     source = open_layer1a(source_path)
+    source.execute(
+        "INSERT INTO dart_account (account_id, account_nm, account_detail)"
+        " VALUES ('ifrs-full_Assets', '자산총계', '')"
+    )
     target = open_layer1b(tmp_path / "layer1b.db")
     _company(source, "c1", acc_mt)
     return source, target, source_path

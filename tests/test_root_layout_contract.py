@@ -17,7 +17,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 def _repository_root() -> Path:
     test_path = Path(__file__).resolve()
     for candidate in (test_path, *test_path.parents):
-        if (candidate / ".git").is_dir():
+        if (candidate / ".git").exists():
             return candidate
     raise AssertionError("test file is not inside the Git worktree")
 

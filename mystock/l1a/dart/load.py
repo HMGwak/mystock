@@ -29,6 +29,7 @@ CORP_COLUMNS = CORP_FIELDS
 COMPANY_COLUMNS = COMPANY_FIELDS
 FILING_COLUMNS = FILING_FIELDS
 FINANCIAL_COLUMNS = FINANCIAL_FIELDS
+_ACCOUNT_COLUMNS = ("account_id", "account_nm", "account_detail")
 # Identity (corp_code, bsns_year, reprt_code) comes from the request params -
 # alotMatter rows carry no reprt_code/bsns_year fields of their own.
 DIVIDEND_COLUMNS: tuple[str, ...] = (
@@ -362,6 +363,35 @@ def load_dividends(
     return fetch_id, len(rows)
 
 
+type AccountKey = tuple[str, str, str]
+type AccountCache = dict[AccountKey, int]
+
+
+def account_pk_for(
+    conn: sqlite3.Connection,
+    cache: AccountCache,
+    account_id: str | None,
+    account_nm: str | None,
+    account_detail: str | None,
+) -> int:
+    """Resolve (or register) one account dictionary entry and return its pk."""
+    key: AccountKey = (account_id or "", account_nm or "", account_detail or "")
+    pk = cache.get(key)
+    if pk is None:
+        conn.execute(
+            "INSERT OR IGNORE INTO dart_account (account_id, account_nm, account_detail)"
+            " VALUES (?,?,?)",
+            key,
+        )
+        pk = conn.execute(
+            "SELECT account_pk FROM dart_account"
+            " WHERE account_id=? AND account_nm=? AND account_detail=?",
+            key,
+        ).fetchone()[0]
+        cache[key] = pk
+    return pk
+
+
 # --- dart_financial_row (fnlttSinglAcntAll.json): append on genuinely new data ---
 
 
@@ -426,15 +456,35 @@ def load_financials(
             upsert=False,
         )
         if rows:
-            columns = ", ".join(FINANCIAL_COLUMNS)
-            placeholders = ", ".join("?" * len(FINANCIAL_COLUMNS))
+            cache: AccountCache = {}
+            columns = ", ".join(
+                c for c in FINANCIAL_COLUMNS if c not in _ACCOUNT_COLUMNS
+            )
+            placeholders = ", ".join("?" * (len(FINANCIAL_COLUMNS) - 3))
             conn.executemany(
                 f"""
-                INSERT INTO dart_financial_row (fetch_id, response_pos, fs_div, {columns})
-                VALUES (?, ?, ?, {placeholders})
+                INSERT INTO dart_financial_row
+                    (fetch_id, response_pos, fs_div, account_pk, {columns})
+                VALUES (?, ?, ?, ?, {placeholders})
                 """,
                 [
-                    (fetch_id, pos, fs_div, *(row.get(c) for c in FINANCIAL_COLUMNS))
+                    (
+                        fetch_id,
+                        pos,
+                        fs_div,
+                        account_pk_for(
+                            conn,
+                            cache,
+                            row.get("account_id"),
+                            row.get("account_nm"),
+                            row.get("account_detail"),
+                        ),
+                        *(
+                            row.get(c)
+                            for c in FINANCIAL_COLUMNS
+                            if c not in _ACCOUNT_COLUMNS
+                        ),
+                    )
                     for pos, row in enumerate(rows)
                 ],
             )

@@ -25,8 +25,10 @@ def _report(conn: sqlite3.Connection, receipt: str, code: str, name: str) -> Non
     )
     conn.execute(
         "INSERT INTO dart_financial_row "
-        "(fetch_id, response_pos, fs_div, rcept_no, reprt_code, bsns_year, corp_code) "
-        "VALUES (?, 0, 'CFS', ?, ?, 'metadata', 'c1')",
+        "(fetch_id, response_pos, fs_div, rcept_no, reprt_code, bsns_year, corp_code,"
+        " account_pk) "
+        "VALUES (?, 0, 'CFS', ?, ?, 'metadata', 'c1',"
+        " (SELECT account_pk FROM dart_account LIMIT 1))",
         (_fetch(conn, f"financial-{receipt}"), receipt, code),
     )
 
@@ -34,6 +36,10 @@ def _report(conn: sqlite3.Connection, receipt: str, code: str, name: str) -> Non
 def test_audit_materializes_unresolved_report_history_deterministically(tmp_path: Path) -> None:
     source_path = tmp_path / "layer1a.db"
     source = open_layer1a(source_path)
+    source.execute(
+        "INSERT INTO dart_account (account_id, account_nm, account_detail)"
+        " VALUES ('ifrs-full_Assets', '자산총계', '')"
+    )
     target = open_layer1b(tmp_path / "layer1b.db")
     _report(source, "no-proof", "11012", "반기보고서 (2024.06)")
     _report(source, "annual", "11011", "사업보고서 (2025.12)")

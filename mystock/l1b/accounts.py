@@ -219,7 +219,10 @@ def _successful_payloads(conn: sqlite3.Connection) -> list[Payload]:
             continue
         rows = tuple(
             conn.execute(
-                "SELECT * FROM l1a.dart_financial_row WHERE fetch_id = ? ORDER BY response_pos",
+                "SELECT r.*, a.account_id, a.account_nm, a.account_detail "
+                "FROM l1a.dart_financial_row r "
+                "JOIN l1a.dart_account a ON a.account_pk = r.account_pk "
+                "WHERE r.fetch_id = ? ORDER BY r.response_pos",
                 (fetch["id"],),
             ).fetchall()
         )

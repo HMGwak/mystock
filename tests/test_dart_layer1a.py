@@ -261,8 +261,18 @@ def test_financial_row_round_trip(conn) -> None:
         api_status="000",
         api_message="정상",
     )
+    account_cols = ", ".join(
+        f"a.{c}" for c in ("account_id", "account_nm", "account_detail")
+    )
+    other_cols = ", ".join(
+        f"r.{c}"
+        for c in FINANCIAL_FIELDS
+        if c not in ("account_id", "account_nm", "account_detail")
+    )
     row = conn.execute(
-        f"SELECT response_pos, fs_div, {', '.join(FINANCIAL_FIELDS)} FROM dart_financial_row"
+        f"SELECT r.response_pos, r.fs_div, {account_cols}, {other_cols}"
+        " FROM dart_financial_row r"
+        " JOIN dart_account a ON a.account_pk = r.account_pk"
     ).fetchone()
     assert row["response_pos"] == 0
     assert row["fs_div"] == "CFS"
@@ -283,7 +293,8 @@ def test_absent_field_is_null_present_empty_stays_empty(conn) -> None:
         api_message="정상",
     )
     row = conn.execute(
-        "SELECT frmtrm_q_amount, account_detail FROM dart_financial_row"
+        "SELECT frmtrm_q_amount, a.account_detail FROM dart_financial_row r"
+        " JOIN dart_account a ON a.account_pk = r.account_pk"
     ).fetchone()
     assert row["frmtrm_q_amount"] is None
     assert row["account_detail"] == "-"
@@ -301,7 +312,10 @@ def test_unstandard_account_sentinel_preserved_verbatim(conn) -> None:
         api_status="000",
         api_message="정상",
     )
-    stored = conn.execute("SELECT account_id FROM dart_financial_row").fetchone()
+    stored = conn.execute(
+        "SELECT a.account_id FROM dart_financial_row r"
+        " JOIN dart_account a ON a.account_pk = r.account_pk"
+    ).fetchone()
     assert stored["account_id"] == "-표준계정코드 미사용-"
 
 
