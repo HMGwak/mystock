@@ -149,7 +149,7 @@ def test_accounts_cfs_choice_priority_metadata_and_idempotency(tmp_path: Path) -
     assert derive_accounts(l1b, tmp_path / "a.db") == 3
     assert (
         l1b.execute("SELECT value FROM meta WHERE key='account_map_version'").fetchone()[0]
-        == "4"
+        == "5"
     )
     l1a.close()
     l1b.close()
@@ -328,5 +328,90 @@ def test_report_grain_temporal_semantics_and_missing_period_quarantine(tmp_path:
             "WHERE dart_bsns_year='2024'"
         ).fetchone()
     ) == (None, "FISCAL_PERIOD_NOT_FOUND")
+    l1a.close()
+    l1b.close()
+
+
+def test_nonstandard_account_id_maps_by_exact_korean_name(tmp_path: Path) -> None:
+    l1a, l1b = _setup(tmp_path)
+    row = {
+        **_row("IS", "-표준계정코드 미사용-", "123"),
+        "account_nm": "금융비용",
+    }
+    load_financials(
+        l1a,
+        corp_code="c1",
+        bsns_year="2025",
+        reprt_code="11011",
+        fs_div="CFS",
+        rows=[row],
+        api_status="000",
+        api_message="ok",
+        raw_file="raw/name-fallback.json.gz",
+    )
+    l1a.commit()
+
+    assert derive_accounts(l1b, tmp_path / "a.db") == 1
+    assert l1b.execute("SELECT finance_costs FROM fs_is").fetchone()[0] == 123
+    l1a.close()
+    l1b.close()
+
+
+def test_standard_account_id_beats_name_fallback(tmp_path: Path) -> None:
+    l1a, l1b = _setup(tmp_path)
+    rows = [
+        {**_row("IS", "ifrs-full_FinanceCosts", "200"), "account_nm": "금융비용"},
+        {**_row("IS", "-표준계정코드 미사용-", "999"), "account_nm": "금융비용"},
+    ]
+    load_financials(
+        l1a,
+        corp_code="c1",
+        bsns_year="2025",
+        reprt_code="11011",
+        fs_div="CFS",
+        rows=rows,
+        api_status="000",
+        api_message="ok",
+        raw_file="raw/standard-wins.json.gz",
+    )
+    l1a.commit()
+
+    assert derive_accounts(l1b, tmp_path / "a.db") == 1
+    assert l1b.execute("SELECT finance_costs FROM fs_is").fetchone()[0] == 200
+    assert l1b.execute("SELECT mapping_conflicts_json FROM fs_is").fetchone()[0] is None
+    l1a.close()
+    l1b.close()
+
+
+def test_name_fallback_conflict_records_conflict_and_leaves_column_null(
+    tmp_path: Path,
+) -> None:
+    l1a, l1b = _setup(tmp_path)
+    rows = [
+        {**_row("IS", "-표준계정코드 미사용-", "300"), "account_nm": "금융비용"},
+        {**_row("IS", "-표준계정코드 미사용-", "400"), "account_nm": "금융비용"},
+    ]
+    load_financials(
+        l1a,
+        corp_code="c1",
+        bsns_year="2025",
+        reprt_code="11011",
+        fs_div="CFS",
+        rows=rows,
+        api_status="000",
+        api_message="ok",
+        raw_file="raw/name-fallback-conflict.json.gz",
+    )
+    l1a.commit()
+
+    assert derive_accounts(l1b, tmp_path / "a.db") == 1
+    finance_costs, conflicts_json = l1b.execute(
+        "SELECT finance_costs, mapping_conflicts_json FROM fs_is"
+    ).fetchone()
+    assert finance_costs is None
+    assert conflicts_json is not None
+    assert "finance_costs" in conflicts_json
+    assert "300" in conflicts_json
+    assert "400" in conflicts_json
     l1a.close()
     l1b.close()

@@ -24,6 +24,7 @@ from mystock.manage.connection import assert_layer1b_a2_schema
 _ROOT = Path(__file__).resolve().parents[1]
 _MAP_PATH = _ROOT / "reference" / "account_map.json"
 _DETECTOR_VERSION = "a2-financial-freshness-v1"
+_NONSTANDARD_ACCOUNT_ID = "-표준계정코드 미사용-"
 _BS_COLUMNS = (
     "total_assets",
     "total_liabilities",
@@ -143,35 +144,52 @@ def _mapped(
     rows: list[sqlite3.Row], name: str, spec: dict[str, Any]
 ) -> tuple[Any, str | None, list[Any]]:
     ids = [
-        str(value) for value in spec["account_ids"] if value and value != "-표준계정코드 미사용-"
+        str(value) for value in spec["account_ids"] if value and value != _NONSTANDARD_ACCOUNT_ID
     ]
     candidates = [row for row in rows if row["account_id"] in ids]
+    fallback = False
+    if not candidates:
+        accepted_names = [spec.get("name_ko")] + list(spec.get("name_variants", []))
+        accepted_names = [n for n in accepted_names if n]
+        if accepted_names:
+            candidates = [
+                row
+                for row in rows
+                if row["account_id"] == _NONSTANDARD_ACCOUNT_ID
+                and row["account_nm"] in accepted_names
+            ]
+            fallback = bool(candidates)
     if not candidates:
         return None, None, []
     candidates.sort(
         key=lambda row: (
-            ids.index(row["account_id"]),
+            ids.index(row["account_id"]) if not fallback else 0,
             0 if row["sj_div"] == "IS" else 1,
             _ord(row),
             row["response_pos"],
         )
     )
     first = candidates[0]
-    try:
-        value = _amount(first["thstrm_amount"])
-    except ValueError as exc:
-        raise ValueError(
-            "invalid thstrm_amount for "
-            f"account_id={first['account_id']!r}, corp_code={first['corp_code']!r}, "
-            f"bsns_year={first['bsns_year']!r}, reprt_code={first['reprt_code']!r}"
-        ) from exc
-    same_priority = [row for row in candidates if row["account_id"] == first["account_id"]]
+    same_priority = (
+        candidates
+        if fallback
+        else [row for row in candidates if row["account_id"] == first["account_id"]]
+    )
     values: list[Any] = []
     for row in same_priority:
-        parsed = _amount(row["thstrm_amount"])
+        try:
+            parsed = _amount(row["thstrm_amount"])
+        except ValueError as exc:
+            raise ValueError(
+                "invalid thstrm_amount for "
+                f"account_id={row['account_id']!r}, corp_code={row['corp_code']!r}, "
+                f"bsns_year={row['bsns_year']!r}, reprt_code={row['reprt_code']!r}"
+            ) from exc
         if parsed not in values:
             values.append(parsed)
-    return value, first["sj_div"], values if len(values) > 1 else []
+    if len(values) > 1:
+        return None, first["sj_div"], values
+    return values[0], first["sj_div"], []
 
 
 def _fingerprint(rows: tuple[sqlite3.Row, ...]) -> str:
@@ -474,6 +492,7 @@ def _derive_one(
     if len(receipts) != 1:
         raise RuntimeError("selected payload violated receipt validation")
     values: dict[str, Any] = {}
+    mapping_conflicts: dict[str, Any] = {}
     chosen_div = statement
     for name in columns:
         spec = mapping["columns"].get(name)
@@ -481,11 +500,7 @@ def _derive_one(
             raise ValueError(f"account map is missing required column: {name}")
         value, sj_div, conflict = _mapped(rows, name, spec)
         if conflict:
-            raise ValueError(
-                f"conflicting values for {name} at corp_code={first['corp_code']!r}, "
-                f"bsns_year={first['bsns_year']!r}, "
-                f"reprt_code={first['reprt_code']!r}: {conflict!r}"
-            )
+            mapping_conflicts[name] = conflict
         values[name] = value
         if statement == "IS" and sj_div:
             chosen_div = sj_div
@@ -531,7 +546,14 @@ def _derive_one(
         names.append("net_income_parent")
         row_values.append(values["net_income_parent"])
     names.extend(["source_rcept_no", "mapping_conflicts_json"])
-    row_values.extend([first["rcept_no"], None])
+    row_values.extend(
+        [
+            first["rcept_no"],
+            json.dumps(mapping_conflicts, ensure_ascii=False, sort_keys=True)
+            if mapping_conflicts
+            else None,
+        ]
+    )
     conn.execute(
         f"INSERT INTO {table} ({','.join(names)}) VALUES ({','.join('?' for _ in names)})",
         row_values,

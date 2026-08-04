@@ -1,5 +1,5 @@
 {
-  "version": "4",
+  "version": "5",
   "columns": {
     "total_assets": {
       "statement": "BS",
@@ -20,6 +20,11 @@
       "name_ko": "자본총계",
       "account_ids": [
         "ifrs-full_Equity"
+      ],
+      "name_variants": [
+        "자 본 총 계",
+        "자본의 총계",
+        "자본 총계"
       ]
     },
     "current_assets": {
@@ -27,6 +32,9 @@
       "name_ko": "유동자산",
       "account_ids": [
         "ifrs-full_CurrentAssets"
+      ],
+      "name_variants": [
+        "I. 유동자산"
       ]
     },
     "current_liabilities": {
@@ -34,6 +42,9 @@
       "name_ko": "유동부채",
       "account_ids": [
         "ifrs-full_CurrentLiabilities"
+      ],
+      "name_variants": [
+        "I. 유동부채"
       ]
     },
     "non_current_assets": {
@@ -41,6 +52,9 @@
       "name_ko": "비유동자산",
       "account_ids": [
         "ifrs-full_NoncurrentAssets"
+      ],
+      "name_variants": [
+        "III. 비유동자산"
       ]
     },
     "non_current_liabilities": {
@@ -48,6 +62,9 @@
       "name_ko": "비유동부채",
       "account_ids": [
         "ifrs-full_NoncurrentLiabilities"
+      ],
+      "name_variants": [
+        "II. 비유동부채"
       ]
     },
     "inventories": {
@@ -55,6 +72,10 @@
       "name_ko": "재고자산",
       "account_ids": [
         "ifrs-full_Inventories"
+      ],
+      "name_variants": [
+        "5.재고자산",
+        "4.재고자산"
       ]
     },
     "trade_receivables": {
@@ -64,6 +85,13 @@
         "dart_ShortTermTradeReceivable",
         "ifrs-full_CurrentTradeReceivables",
         "ifrs-full_TradeAndOtherCurrentReceivables"
+      ],
+      "name_variants": [
+        "매출채권및기타채권",
+        "매출채권 및 기타채권",
+        "매출채권및 기타채권",
+        "매출채권및기타수취채권",
+        "매출채권 및 기타유동채권"
       ]
     },
     "profit_before_tax": {
@@ -71,6 +99,11 @@
       "name_ko": "법인세비용차감전순손익",
       "account_ids": [
         "ifrs-full_ProfitLossBeforeTax"
+      ],
+      "name_variants": [
+        "법인세비용차감전 순이익",
+        "법인세비용차감전순이익",
+        "법인세비용차감전순이익(손실)"
       ]
     },
     "net_income": {
@@ -78,6 +111,10 @@
       "name_ko": "당기순이익",
       "account_ids": [
         "ifrs-full_ProfitLoss"
+      ],
+      "name_variants": [
+        "VIII. 당기순이익",
+        "연결당기순이익"
       ]
     },
     "income_tax_expense": {
@@ -85,6 +122,10 @@
       "name_ko": "법인세비용",
       "account_ids": [
         "ifrs-full_IncomeTaxExpenseContinuingOperations"
+      ],
+      "name_variants": [
+        "법인세 비용",
+        "법인세비용(수익)"
       ]
     },
     "operating_profit": {
@@ -106,6 +147,9 @@
       "name_ko": "매출액",
       "account_ids": [
         "ifrs-full_Revenue"
+      ],
+      "name_variants": [
+        "매출"
       ]
     },
     "finance_income": {
@@ -120,6 +164,9 @@
       "name_ko": "금융비용",
       "account_ids": [
         "ifrs-full_FinanceCosts"
+      ],
+      "name_variants": [
+        "금융원가"
       ]
     },
     "interest_expense": {
@@ -150,6 +197,10 @@
       "account_ids": [
         "dart_TotalSellingGeneralAdministrativeExpenses",
         "ifrs-full_SellingGeneralAndAdministrativeExpense"
+      ],
+      "name_variants": [
+        "판매비와 관리비",
+        "일반판매비와관리비"
       ]
     },
     "cfo": {
@@ -157,6 +208,12 @@
       "name_ko": "영업활동현금흐름",
       "account_ids": [
         "ifrs-full_CashFlowsFromUsedInOperatingActivities"
+      ],
+      "name_variants": [
+        "영업활동으로 인한 현금흐름",
+        "영업활동으로인한현금흐름",
+        "영업활동 현금흐름",
+        "Ⅰ.영업활동 현금흐름"
       ]
     },
     "cfi": {
@@ -164,6 +221,11 @@
       "name_ko": "투자활동현금흐름",
       "account_ids": [
         "ifrs-full_CashFlowsFromUsedInInvestingActivities"
+      ],
+      "name_variants": [
+        "투자활동으로 인한 현금흐름",
+        "투자활동으로 인한 현금 흐름",
+        "Ⅱ.투자활동 현금흐름"
       ]
     },
     "cff": {
@@ -171,6 +233,11 @@
       "name_ko": "재무활동현금흐름",
       "account_ids": [
         "ifrs-full_CashFlowsFromUsedInFinancingActivities"
+      ],
+      "name_variants": [
+        "재무활동으로 인한 현금흐름",
+        "Ⅲ.재무활동 현금흐름",
+        "III. 재무활동으로 인한 현금흐름"
       ]
     },
     "cash_begin": {
@@ -178,6 +245,13 @@
       "name_ko": "기초현금",
       "account_ids": [
         "dart_CashAndCashEquivalentsAtBeginningOfPeriodCf"
+      ],
+      "name_variants": [
+        "기초의 현금",
+        "V. 기초의 현금",
+        "기초현금및현금성자산",
+        "기초의 현금및현금성자산",
+        "기초 현금및현금성자산"
       ]
     },
     "cash_end": {
@@ -185,6 +259,14 @@
       "name_ko": "기말현금",
       "account_ids": [
         "dart_CashAndCashEquivalentsAtEndOfPeriodCf"
+      ],
+      "name_variants": [
+        "기말의 현금",
+        "VII. 기말의 현금",
+        "기말현금및현금성자산",
+        "기말의 현금및현금성자산",
+        "현금및현금성자산, 기말",
+        "분기말의 현금및현금성자산"
       ]
     },
     "capex": {
@@ -192,6 +274,15 @@
       "name_ko": "유형자산의취득",
       "account_ids": [
         "ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"
+      ],
+      "name_variants": [
+        "유형자산 취득",
+        "유형자산의 취득.",
+        "유형자산취득",
+        "(4) 유형자산의 취득",
+        "5. 유형자산의 취득",
+        "4.유형자산의 취득",
+        "4. 유형자산의 취득"
       ]
     },
     "cash_and_equivalents": {
@@ -199,6 +290,10 @@
       "name_ko": "현금및현금성자산",
       "account_ids": [
         "ifrs-full_CashAndCashEquivalents"
+      ],
+      "name_variants": [
+        "현금 및 현금성자산",
+        "현금 및 현금성 자산"
       ]
     },
     "short_term_financial_assets": {
@@ -208,6 +303,12 @@
         "ifrs-full_ShorttermDepositsNotClassifiedAsCashEquivalents",
         "dart_ShortTermDepositsNotClassifiedAsCashEquivalents",
         "ifrs-full_OtherCurrentFinancialAssets"
+      ],
+      "name_variants": [
+        "단기금융상품",
+        "단기금융상품.",
+        "1. 단기금융상품",
+        "3.단기금융자산"
       ]
     },
     "short_term_borrowings": {
@@ -217,6 +318,13 @@
         "ifrs-full_ShorttermBorrowings",
         "ifrs-full_CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings",
         "ifrs-full_CurrentLoansReceivedAndCurrentPortionOfNoncurrentLoansReceived"
+      ],
+      "name_variants": [
+        "단기차입금.",
+        "단기 차입금",
+        "단기차입금1",
+        "1. 단기차입금",
+        "단기차입금(19,35,36,37)"
       ]
     },
     "current_long_term_borrowings": {
@@ -224,6 +332,12 @@
       "name_ko": "유동성장기차입금",
       "account_ids": [
         "ifrs-full_CurrentPortionOfLongtermBorrowings"
+      ],
+      "name_variants": [
+        "유동성 장기차입금",
+        "유동성장기차입금.",
+        "유동성 장기 차입금",
+        "(유동성)장기차입금"
       ]
     },
     "current_bonds": {
@@ -232,6 +346,12 @@
       "account_ids": [
         "dart_CurrentPortionOfBonds",
         "dart_CurrentPortionOfConvertibleBonds"
+      ],
+      "name_variants": [
+        "유동성 사채",
+        "(유동성)사채",
+        "유동성전환사채",
+        "유동성전환사채."
       ]
     },
     "long_term_borrowings": {
@@ -240,6 +360,12 @@
       "account_ids": [
         "dart_LongTermBorrowingsGross",
         "ifrs-full_LongtermBorrowings"
+      ],
+      "name_variants": [
+        "장기차입금.",
+        "장기 차입금",
+        "1. 장기차입금",
+        "장기차입"
       ]
     },
     "bonds_payable": {
@@ -248,6 +374,13 @@
       "account_ids": [
         "dart_BondsIssued",
         "dart_ConvertibleBonds"
+      ],
+      "name_variants": [
+        "전환사채",
+        "신주인수권부사채",
+        "회사채",
+        "교환사채",
+        "6. 사채"
       ]
     }
   }
