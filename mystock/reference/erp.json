@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "note": "Korea ERP = US implied ERP (FCFE, Damodaran histimpl.xls) + Korea CRP (0.64%, ctryprem.xlsx Jan-2026). available_at = 다음 해 1월 15일 (Damodaran 연간 갱신 공개 시점 근사). 2025년 빈티지 검증: 4.23+0.64=4.87% == 그의 2026-01 공표 한국 ERP 4.87% 일치. Korea CRP의 연도별 빈티지는 미공개라 현재값 상수 적용 (Aa2 등급 안정).",
+  "entries": [
+    {
+      "year": 2019,
+      "value": 0.0584,
+      "observation_date": "2019-12-31",
+      "available_at": "2020-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2019+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.052,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2020,
+      "value": 0.0536,
+      "observation_date": "2020-12-31",
+      "available_at": "2021-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2020+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.0472,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2021,
+      "value": 0.0488,
+      "observation_date": "2021-12-31",
+      "available_at": "2022-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2021+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.0424,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2022,
+      "value": 0.0658,
+      "observation_date": "2022-12-31",
+      "available_at": "2023-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2022+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.0594,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2023,
+      "value": 0.0524,
+      "observation_date": "2023-12-31",
+      "available_at": "2024-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2023+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.046,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2024,
+      "value": 0.0497,
+      "observation_date": "2024-12-31",
+      "available_at": "2025-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2024+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.0433,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2025,
+      "value": 0.0487,
+      "observation_date": "2025-12-31",
+      "available_at": "2026-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2025+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.0423,
+      "korea_crp": 0.0064
+    }
+  ]
+}

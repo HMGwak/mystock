@@ -6,9 +6,41 @@ import json
 from pathlib import Path
 
 EXPECTED_CODES = {
+    "capex_ratio",
+    "cfo_margin",
+    "current_ratio",
     "debt_to_equity_ratio",
+    "equity_ratio",
+    "gross_profit_margin",
+    "net_profit_margin",
     "operating_profit_margin",
+    "quick_ratio",
+    "return_on_ending_assets",
     "return_on_ending_equity",
+    "cash_ratio",
+    "cfo_to_debt_ratio",
+    "current_liabilities_ratio",
+    "cost_of_sales_ratio",
+    "fcf_margin",
+    "interest_coverage_ratio",
+    "inventory_turnover",
+    "receivables_turnover",
+    "sga_ratio",
+    "total_asset_turnover",
+    "free_cash_flow",
+    "price_earnings_ratio",
+    "price_to_book_ratio",
+    "price_to_cfo_ratio",
+    "price_to_sales_ratio",
+    "return_on_average_assets",
+    "return_on_average_equity",
+    "borrowings_to_assets",
+    "flow_cash_coverage",
+    "stock_cash_coverage",
+    "sga_to_gross_profit",
+    "total_cost_ratio",
+    "return_on_invested_capital",
+    "wacc",
 }
 
 
@@ -22,11 +54,11 @@ def _indicator_codes() -> tuple[str, ...]:
     return tuple(item["code"] for item in definitions)
 
 
-def test_characterization_indicator_scope_has_three_unique_codes() -> None:
-    """Retain the shipped three-indicator scope during authority migration."""
+def test_characterization_indicator_scope_has_thirty_five_unique_codes() -> None:
+    """Retain the shipped thirty-five-indicator scope during authority migration."""
     codes = _indicator_codes()
-    assert len(codes) == 3
-    assert len(set(codes)) == 3
+    assert len(codes) == 35
+    assert len(set(codes)) == 35
     assert all(codes)
 
 

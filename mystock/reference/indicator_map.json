@@ -48,6 +48,723 @@
           "column": "total_equity"
         }
       }
+    },
+    {
+      "code": "current_ratio",
+      "abbr": "CR",
+      "formula": "calculate_current_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "current_assets": {
+          "table": "fs_bs",
+          "column": "current_assets"
+        },
+        "current_liabilities": {
+          "table": "fs_bs",
+          "column": "current_liabilities"
+        }
+      }
+    },
+    {
+      "code": "quick_ratio",
+      "abbr": "QR",
+      "formula": "calculate_quick_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "current_assets": {
+          "table": "fs_bs",
+          "column": "current_assets"
+        },
+        "inventories": {
+          "table": "fs_bs",
+          "column": "inventories"
+        },
+        "current_liabilities": {
+          "table": "fs_bs",
+          "column": "current_liabilities"
+        }
+      }
+    },
+    {
+      "code": "equity_ratio",
+      "abbr": "EQ",
+      "formula": "calculate_equity_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "total_equity": {
+          "table": "fs_bs",
+          "column": "total_equity"
+        },
+        "total_assets": {
+          "table": "fs_bs",
+          "column": "total_assets"
+        }
+      }
+    },
+    {
+      "code": "gross_profit_margin",
+      "abbr": "GPM",
+      "formula": "calculate_gross_profit_margin",
+      "period_policy": "same_period",
+      "inputs": {
+        "gross_profit": {
+          "table": "fs_is",
+          "column": "gross_profit"
+        },
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        }
+      }
+    },
+    {
+      "code": "net_profit_margin",
+      "abbr": "NPM",
+      "formula": "calculate_net_profit_margin",
+      "period_policy": "same_period",
+      "inputs": {
+        "net_income_parent": {
+          "table": "fs_is",
+          "column": "net_income_parent"
+        },
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        }
+      }
+    },
+    {
+      "code": "return_on_ending_assets",
+      "abbr": "ROA",
+      "formula": "calculate_return_on_ending_assets",
+      "period_policy": "annual_only",
+      "inputs": {
+        "net_income_parent": {
+          "table": "fs_is",
+          "column": "net_income_parent"
+        },
+        "total_assets": {
+          "table": "fs_bs",
+          "column": "total_assets"
+        }
+      }
+    },
+    {
+      "code": "cfo_margin",
+      "abbr": "CFO",
+      "formula": "calculate_cfo_margin",
+      "period_policy": "same_period",
+      "inputs": {
+        "cfo": {
+          "table": "fs_cf",
+          "column": "cfo"
+        },
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        }
+      }
+    },
+    {
+      "code": "capex_ratio",
+      "abbr": "CX",
+      "formula": "calculate_capex_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "capex": {
+          "table": "fs_cf",
+          "column": "capex"
+        },
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        }
+      }
+    },
+    {
+      "code": "interest_coverage_ratio",
+      "abbr": "ICR",
+      "formula": "calculate_interest_coverage_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "operating_profit": {
+          "table": "fs_is",
+          "column": "operating_profit"
+        },
+        "finance_costs": {
+          "table": "fs_is",
+          "column": "finance_costs"
+        }
+      },
+      "unit": "x"
+    },
+    {
+      "code": "cash_ratio",
+      "abbr": "CASH",
+      "formula": "calculate_cash_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "cash_end": {
+          "table": "fs_cf",
+          "column": "cash_end"
+        },
+        "current_liabilities": {
+          "table": "fs_bs",
+          "column": "current_liabilities"
+        }
+      }
+    },
+    {
+      "code": "current_liabilities_ratio",
+      "abbr": "CLR",
+      "formula": "calculate_current_liabilities_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "current_liabilities": {
+          "table": "fs_bs",
+          "column": "current_liabilities"
+        },
+        "total_liabilities": {
+          "table": "fs_bs",
+          "column": "total_liabilities"
+        }
+      }
+    },
+    {
+      "code": "cost_of_sales_ratio",
+      "abbr": "COGS",
+      "formula": "calculate_cost_of_sales_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "cost_of_sales": {
+          "table": "fs_is",
+          "column": "cost_of_sales"
+        },
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        }
+      }
+    },
+    {
+      "code": "sga_ratio",
+      "abbr": "SGA",
+      "formula": "calculate_sga_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "sga": {
+          "table": "fs_is",
+          "column": "sga"
+        },
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        }
+      }
+    },
+    {
+      "code": "fcf_margin",
+      "abbr": "FCFM",
+      "formula": "calculate_fcf_margin",
+      "period_policy": "same_period",
+      "inputs": {
+        "cfo": {
+          "table": "fs_cf",
+          "column": "cfo"
+        },
+        "capex": {
+          "table": "fs_cf",
+          "column": "capex"
+        },
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        }
+      }
+    },
+    {
+      "code": "cfo_to_debt_ratio",
+      "abbr": "CFD",
+      "formula": "calculate_cfo_to_debt_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "cfo": {
+          "table": "fs_cf",
+          "column": "cfo"
+        },
+        "total_liabilities": {
+          "table": "fs_bs",
+          "column": "total_liabilities"
+        }
+      }
+    },
+    {
+      "code": "total_asset_turnover",
+      "abbr": "TAT",
+      "formula": "calculate_total_asset_turnover",
+      "period_policy": "annual_only",
+      "inputs": {
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        },
+        "total_assets": {
+          "table": "fs_bs",
+          "column": "total_assets"
+        }
+      },
+      "unit": "x"
+    },
+    {
+      "code": "inventory_turnover",
+      "abbr": "ITO",
+      "formula": "calculate_inventory_turnover",
+      "period_policy": "annual_only",
+      "inputs": {
+        "cost_of_sales": {
+          "table": "fs_is",
+          "column": "cost_of_sales"
+        },
+        "inventories": {
+          "table": "fs_bs",
+          "column": "inventories"
+        }
+      },
+      "unit": "x"
+    },
+    {
+      "code": "receivables_turnover",
+      "abbr": "RTO",
+      "formula": "calculate_receivables_turnover",
+      "period_policy": "annual_only",
+      "inputs": {
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        },
+        "trade_receivables": {
+          "table": "fs_bs",
+          "column": "trade_receivables"
+        }
+      },
+      "unit": "x"
+    },
+    {
+      "code": "free_cash_flow",
+      "abbr": "FCF",
+      "formula": "calculate_free_cash_flow",
+      "period_policy": "same_period",
+      "inputs": {
+        "cfo": {
+          "table": "fs_cf",
+          "column": "cfo"
+        },
+        "capex": {
+          "table": "fs_cf",
+          "column": "capex"
+        }
+      },
+      "unit": "input"
+    },
+    {
+      "code": "price_earnings_ratio",
+      "abbr": "PER",
+      "formula": "calculate_price_earnings_ratio",
+      "period_policy": "annual_only",
+      "inputs": {
+        "market_cap": {
+          "table": "market_cap_daily",
+          "column": "total_market_cap"
+        },
+        "net_income_parent": {
+          "table": "fs_is",
+          "column": "net_income_parent"
+        }
+      },
+      "unit": "x"
+    },
+    {
+      "code": "price_to_book_ratio",
+      "abbr": "PBR",
+      "formula": "calculate_price_to_book_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "market_cap": {
+          "table": "market_cap_daily",
+          "column": "total_market_cap"
+        },
+        "total_equity": {
+          "table": "fs_bs",
+          "column": "total_equity"
+        }
+      },
+      "unit": "x"
+    },
+    {
+      "code": "price_to_sales_ratio",
+      "abbr": "PSR",
+      "formula": "calculate_price_to_sales_ratio",
+      "period_policy": "annual_only",
+      "inputs": {
+        "market_cap": {
+          "table": "market_cap_daily",
+          "column": "total_market_cap"
+        },
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        }
+      },
+      "unit": "x"
+    },
+    {
+      "code": "price_to_cfo_ratio",
+      "abbr": "PCR",
+      "formula": "calculate_price_to_cfo_ratio",
+      "period_policy": "annual_only",
+      "inputs": {
+        "market_cap": {
+          "table": "market_cap_daily",
+          "column": "total_market_cap"
+        },
+        "cfo": {
+          "table": "fs_cf",
+          "column": "cfo"
+        }
+      },
+      "unit": "x"
+    },
+    {
+      "code": "return_on_average_equity",
+      "abbr": "ROAE",
+      "formula": "calculate_return_on_average_equity",
+      "period_policy": "annual_only",
+      "inputs": {
+        "net_income_parent": {
+          "table": "fs_is",
+          "column": "net_income_parent"
+        },
+        "total_equity": {
+          "table": "fs_bs",
+          "column": "total_equity"
+        },
+        "prior_total_equity": {
+          "table": "fs_bs",
+          "column": "total_equity",
+          "period": "prior_year"
+        }
+      }
+    },
+    {
+      "code": "return_on_average_assets",
+      "abbr": "ROAA",
+      "formula": "calculate_return_on_average_assets",
+      "period_policy": "annual_only",
+      "inputs": {
+        "net_income_parent": {
+          "table": "fs_is",
+          "column": "net_income_parent"
+        },
+        "total_assets": {
+          "table": "fs_bs",
+          "column": "total_assets"
+        },
+        "prior_total_assets": {
+          "table": "fs_bs",
+          "column": "total_assets",
+          "period": "prior_year"
+        }
+      }
+    },
+    {
+      "code": "total_cost_ratio",
+      "abbr": "TCR",
+      "formula": "calculate_total_cost_ratio",
+      "period_policy": "same_period",
+      "inputs": {
+        "cost_of_sales": {
+          "table": "fs_is",
+          "column": "cost_of_sales"
+        },
+        "sga": {
+          "table": "fs_is",
+          "column": "sga"
+        },
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        }
+      }
+    },
+    {
+      "code": "sga_to_gross_profit",
+      "abbr": "SGP",
+      "formula": "calculate_sga_to_gross_profit",
+      "period_policy": "same_period",
+      "inputs": {
+        "sga": {
+          "table": "fs_is",
+          "column": "sga"
+        },
+        "gross_profit": {
+          "table": "fs_is",
+          "column": "gross_profit"
+        }
+      }
+    },
+    {
+      "code": "borrowings_to_assets",
+      "abbr": "BDR",
+      "formula": "calculate_borrowings_to_assets",
+      "period_policy": "same_period",
+      "inputs": {
+        "short_term_borrowings": {
+          "table": "fs_bs",
+          "column": "short_term_borrowings"
+        },
+        "current_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "current_long_term_borrowings"
+        },
+        "current_bonds": {
+          "table": "fs_bs",
+          "column": "current_bonds"
+        },
+        "long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "long_term_borrowings"
+        },
+        "bonds_payable": {
+          "table": "fs_bs",
+          "column": "bonds_payable"
+        },
+        "total_assets": {
+          "table": "fs_bs",
+          "column": "total_assets"
+        }
+      }
+    },
+    {
+      "code": "flow_cash_coverage",
+      "abbr": "FCC",
+      "formula": "calculate_flow_cash_coverage",
+      "period_policy": "same_period",
+      "inputs": {
+        "cfo": {
+          "table": "fs_cf",
+          "column": "cfo"
+        },
+        "short_term_borrowings": {
+          "table": "fs_bs",
+          "column": "short_term_borrowings"
+        },
+        "current_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "current_long_term_borrowings"
+        },
+        "current_bonds": {
+          "table": "fs_bs",
+          "column": "current_bonds"
+        }
+      },
+      "unit": "x"
+    },
+    {
+      "code": "stock_cash_coverage",
+      "abbr": "SCC",
+      "formula": "calculate_stock_cash_coverage",
+      "period_policy": "same_period",
+      "inputs": {
+        "cash_and_equivalents": {
+          "table": "fs_bs",
+          "column": "cash_and_equivalents"
+        },
+        "short_term_financial_assets": {
+          "table": "fs_bs",
+          "column": "short_term_financial_assets"
+        },
+        "short_term_borrowings": {
+          "table": "fs_bs",
+          "column": "short_term_borrowings"
+        },
+        "current_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "current_long_term_borrowings"
+        },
+        "current_bonds": {
+          "table": "fs_bs",
+          "column": "current_bonds"
+        }
+      },
+      "unit": "x"
+    },
+    {
+      "code": "return_on_invested_capital",
+      "abbr": "ROIC",
+      "formula": "calculate_return_on_invested_capital",
+      "period_policy": "annual_only",
+      "inputs": {
+        "operating_profit": {
+          "table": "fs_is",
+          "column": "operating_profit"
+        },
+        "income_tax_expense": {
+          "table": "fs_is",
+          "column": "income_tax_expense"
+        },
+        "profit_before_tax": {
+          "table": "fs_is",
+          "column": "profit_before_tax"
+        },
+        "short_term_borrowings": {
+          "table": "fs_bs",
+          "column": "short_term_borrowings"
+        },
+        "current_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "current_long_term_borrowings"
+        },
+        "current_bonds": {
+          "table": "fs_bs",
+          "column": "current_bonds"
+        },
+        "long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "long_term_borrowings"
+        },
+        "bonds_payable": {
+          "table": "fs_bs",
+          "column": "bonds_payable"
+        },
+        "total_equity": {
+          "table": "fs_bs",
+          "column": "total_equity"
+        },
+        "prior_short_term_borrowings": {
+          "table": "fs_bs",
+          "column": "short_term_borrowings",
+          "period": "prior_year"
+        },
+        "prior_current_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "current_long_term_borrowings",
+          "period": "prior_year"
+        },
+        "prior_current_bonds": {
+          "table": "fs_bs",
+          "column": "current_bonds",
+          "period": "prior_year"
+        },
+        "prior_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "long_term_borrowings",
+          "period": "prior_year"
+        },
+        "prior_bonds_payable": {
+          "table": "fs_bs",
+          "column": "bonds_payable",
+          "period": "prior_year"
+        },
+        "prior_total_equity": {
+          "table": "fs_bs",
+          "column": "total_equity",
+          "period": "prior_year"
+        }
+      }
+    },
+    {
+      "code": "wacc",
+      "abbr": "WACC",
+      "formula": "calculate_wacc",
+      "period_policy": "annual_only",
+      "inputs": {
+        "market_cap_common": {
+          "table": "market_cap_daily",
+          "column": "common_market_cap"
+        },
+        "market_cap_preferred": {
+          "table": "market_cap_daily",
+          "column": "preferred_market_cap"
+        },
+        "preferred_dividend_yield": {
+          "table": "dividend",
+          "column": "dividend_yield",
+          "stock_kind": "우선주"
+        },
+        "beta": {
+          "table": "stock_beta",
+          "column": "beta_blume"
+        },
+        "interest_expense": {
+          "table": "fs_is",
+          "column": "interest_expense"
+        },
+        "finance_costs": {
+          "table": "fs_is",
+          "column": "finance_costs"
+        },
+        "profit_before_tax": {
+          "table": "fs_is",
+          "column": "profit_before_tax"
+        },
+        "marginal_tax_rate": {
+          "table": "_reference",
+          "column": "marginal_tax_rate"
+        },
+        "risk_free": {
+          "table": "_reference",
+          "column": "risk_free"
+        },
+        "erp": {
+          "table": "_reference",
+          "column": "erp"
+        },
+        "short_term_borrowings": {
+          "table": "fs_bs",
+          "column": "short_term_borrowings"
+        },
+        "current_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "current_long_term_borrowings"
+        },
+        "current_bonds": {
+          "table": "fs_bs",
+          "column": "current_bonds"
+        },
+        "long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "long_term_borrowings"
+        },
+        "bonds_payable": {
+          "table": "fs_bs",
+          "column": "bonds_payable"
+        },
+        "prior_short_term_borrowings": {
+          "table": "fs_bs",
+          "column": "short_term_borrowings",
+          "period": "prior_year"
+        },
+        "prior_current_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "current_long_term_borrowings",
+          "period": "prior_year"
+        },
+        "prior_current_bonds": {
+          "table": "fs_bs",
+          "column": "current_bonds",
+          "period": "prior_year"
+        },
+        "prior_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "long_term_borrowings",
+          "period": "prior_year"
+        },
+        "prior_bonds_payable": {
+          "table": "fs_bs",
+          "column": "bonds_payable",
+          "period": "prior_year"
+        }
+      }
     }
   ]
 }

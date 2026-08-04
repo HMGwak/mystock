@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "note": "Risk-free rate vintages: year-end KTB 10y yield (and 3y as diagnostic). INTERIM manual seed from public data pending KRX bond-yield API service approval (bon/kts_bydd_trd returns 401 with the current key). Use rule: latest entry with available_at <= valuation date. Values are approximate year-end closes.",
+  "entries": [
+    {"year": 2020, "ktb10y": 0.0171, "ktb3y": 0.0098, "observation_date": "2020-12-30", "available_at": "2020-12-30", "source_version": "manual_seed_public"},
+    {"year": 2021, "ktb10y": 0.0225, "ktb3y": 0.0180, "observation_date": "2021-12-30", "available_at": "2021-12-30", "source_version": "manual_seed_public"},
+    {"year": 2022, "ktb10y": 0.0373, "ktb3y": 0.0377, "observation_date": "2022-12-29", "available_at": "2022-12-29", "source_version": "manual_seed_public"},
+    {"year": 2023, "ktb10y": 0.0336, "ktb3y": 0.0326, "observation_date": "2023-12-28", "available_at": "2023-12-28", "source_version": "manual_seed_public"},
+    {"year": 2024, "ktb10y": 0.0287, "ktb3y": 0.0263, "observation_date": "2024-12-30", "available_at": "2024-12-30", "source_version": "manual_seed_public"},
+    {"year": 2025, "ktb10y": 0.0290, "ktb3y": 0.0260, "observation_date": "2025-12-30", "available_at": "2025-12-30", "source_version": "manual_seed_estimate"}
+  ]
+}

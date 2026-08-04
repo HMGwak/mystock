@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "note": "Year-versioned Korean statutory marginal tax rates for the WACC tax shield. corporate+local income tax combined. Bracket is selected by the company's profit_before_tax (KRW). Sources: 국세청 법인세율, 지방세법 표준세율 (standard_local_rate). 2023-2025 reflects the 1%p cut; 2026 reflects the 1%p restoration.",
+  "years": {
+    "2020": {
+      "effective_from": "2020-01-01",
+      "source_version": "nta_statutory_2020",
+      "brackets": [
+        {"upper_limit": 200000000, "rate": 0.11},
+        {"upper_limit": 20000000000, "rate": 0.22},
+        {"upper_limit": 300000000000, "rate": 0.242},
+        {"upper_limit": null, "rate": 0.275}
+      ]
+    },
+    "2021": {
+      "effective_from": "2021-01-01",
+      "source_version": "nta_statutory_2021",
+      "brackets": [
+        {"upper_limit": 200000000, "rate": 0.11},
+        {"upper_limit": 20000000000, "rate": 0.22},
+        {"upper_limit": 300000000000, "rate": 0.242},
+        {"upper_limit": null, "rate": 0.275}
+      ]
+    },
+    "2022": {
+      "effective_from": "2022-01-01",
+      "source_version": "nta_statutory_2022",
+      "brackets": [
+        {"upper_limit": 200000000, "rate": 0.11},
+        {"upper_limit": 20000000000, "rate": 0.22},
+        {"upper_limit": 300000000000, "rate": 0.242},
+        {"upper_limit": null, "rate": 0.275}
+      ]
+    },
+    "2023": {
+      "effective_from": "2023-01-01",
+      "source_version": "nta_statutory_2023_cut_1pp",
+      "brackets": [
+        {"upper_limit": 200000000, "rate": 0.099},
+        {"upper_limit": 20000000000, "rate": 0.209},
+        {"upper_limit": 300000000000, "rate": 0.231},
+        {"upper_limit": null, "rate": 0.264}
+      ]
+    },
+    "2024": {
+      "effective_from": "2024-01-01",
+      "source_version": "nta_statutory_2024",
+      "brackets": [
+        {"upper_limit": 200000000, "rate": 0.099},
+        {"upper_limit": 20000000000, "rate": 0.209},
+        {"upper_limit": 300000000000, "rate": 0.231},
+        {"upper_limit": null, "rate": 0.264}
+      ]
+    },
+    "2025": {
+      "effective_from": "2025-01-01",
+      "source_version": "nta_statutory_2025",
+      "brackets": [
+        {"upper_limit": 200000000, "rate": 0.099},
+        {"upper_limit": 20000000000, "rate": 0.209},
+        {"upper_limit": 300000000000, "rate": 0.231},
+        {"upper_limit": null, "rate": 0.264}
+      ]
+    },
+    "2026": {
+      "effective_from": "2026-01-01",
+      "source_version": "nta_statutory_2026_restore_1pp",
+      "brackets": [
+        {"upper_limit": 200000000, "rate": 0.11},
+        {"upper_limit": 20000000000, "rate": 0.22},
+        {"upper_limit": 300000000000, "rate": 0.242},
+        {"upper_limit": null, "rate": 0.275}
+      ]
+    }
+  }
+}

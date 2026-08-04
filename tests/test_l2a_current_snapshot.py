@@ -10,9 +10,13 @@ from pathlib import Path
 import pytest
 
 from mystock.l2a import runner
+from mystock.l2a.loader import load_l1b_snapshot
 from mystock.l2a.runner import L2aRunError, build_layer2a_candidate, run_layer2a_paths
 from mystock.manage import connection
-from mystock.manage.connection import open_layer1b
+from mystock.manage.connection import (
+    connect_layer1b_readonly,
+    open_layer1b,
+)
 
 
 def _hash(path: Path) -> str:
@@ -77,6 +81,16 @@ def _rows(path: Path) -> list[tuple[object, ...]]:
     rows.sort(key=lambda item: (str(item[0]), str(item[1]), str(item[2]), str(item[3])))
     return rows
 
+def _pinned_map(tmp_path: Path) -> Path:
+    """Return a map pinned to the original three indicators for behavior tests."""
+    shipped = Path(__file__).parents[1] / "mystock" / "reference" / "indicator_map.json"
+    payload = json.loads(shipped.read_text(encoding="utf-8"))
+    payload["indicators"] = payload["indicators"][:3]
+    path = tmp_path / "pinned_indicator_map.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
 def test_missing_and_incompatible_l1b_fail_before_l2_write(tmp_path: Path) -> None:
     missing = tmp_path / "missing.db"
     target = tmp_path / "layer2a.db"
@@ -115,9 +129,10 @@ def test_initial_run_and_identical_rerun_preserve_l1b_bytes(tmp_path: Path) -> N
     target = tmp_path / "layer2a.db"
     _make_l1b(source)
     before = _hash(source)
+    pinned = _pinned_map(tmp_path)
 
-    first = run_layer2a_paths(source, target)
-    second = run_layer2a_paths(source, target)
+    first = run_layer2a_paths(source, target, indicator_map_path=pinned)
+    second = run_layer2a_paths(source, target, indicator_map_path=pinned)
 
     assert (first.inserted, first.updated, first.unchanged, first.deleted) == (3, 0, 0, 0)
     assert (second.inserted, second.updated, second.unchanged, second.deleted) == (0, 0, 3, 0)
@@ -134,7 +149,8 @@ def test_changed_inputs_update_even_when_output_is_same(tmp_path: Path) -> None:
     source = tmp_path / "layer1b.db"
     target = tmp_path / "layer2a.db"
     _make_l1b(source)
-    run_layer2a_paths(source, target)
+    pinned = _pinned_map(tmp_path)
+    run_layer2a_paths(source, target, indicator_map_path=pinned)
 
     conn = sqlite3.connect(source)
     conn.execute(
@@ -144,7 +160,7 @@ def test_changed_inputs_update_even_when_output_is_same(tmp_path: Path) -> None:
     conn.commit()
     conn.close()
 
-    result = run_layer2a_paths(source, target)
+    result = run_layer2a_paths(source, target, indicator_map_path=pinned)
     margin = next(row for row in _rows(target) if row[3] == "OPM_operating_profit_margin")
 
     assert (result.inserted, result.updated, result.unchanged, result.deleted) == (0, 1, 2, 0)
@@ -159,8 +175,9 @@ def test_missing_mixed_and_unproven_inputs_are_rows_not_run_failures(tmp_path: P
     source = tmp_path / "layer1b.db"
     target = tmp_path / "layer2a.db"
     _make_l1b(source, is_currency="USD", bs_currency="KRW")
+    pinned = _pinned_map(tmp_path)
 
-    mixed = run_layer2a_paths(source, target)
+    mixed = run_layer2a_paths(source, target, indicator_map_path=pinned)
     mixed_rows = {row[3]: row for row in _rows(target)}
     assert mixed.status_counts == {"invalid_input": 1, "ok": 2}
     assert mixed_rows["ROE_return_on_ending_equity"][5:8] == (
@@ -173,7 +190,7 @@ def test_missing_mixed_and_unproven_inputs_are_rows_not_run_failures(tmp_path: P
     conn.execute("UPDATE fs_is SET currency='KRW',period_months=9")
     conn.commit()
     conn.close()
-    unproven = run_layer2a_paths(source, target)
+    unproven = run_layer2a_paths(source, target, indicator_map_path=pinned)
     unproven_rows = {row[3]: row for row in _rows(target)}
     assert unproven.status_counts == {"not_applicable": 1, "ok": 2}
     assert unproven_rows["ROE_return_on_ending_equity"][5:7] == (
@@ -185,7 +202,7 @@ def test_missing_mixed_and_unproven_inputs_are_rows_not_run_failures(tmp_path: P
     conn.execute("DELETE FROM fs_is")
     conn.commit()
     conn.close()
-    missing = run_layer2a_paths(source, target)
+    missing = run_layer2a_paths(source, target, indicator_map_path=pinned)
     missing_rows = {row[3]: row for row in _rows(target)}
     assert missing.status_counts == {"missing": 2, "ok": 1}
     assert json.loads(str(missing_rows["OPM_operating_profit_margin"][8])) == {
@@ -198,12 +215,13 @@ def test_mixed_units_win_over_missing_formula_input(tmp_path: Path) -> None:
     source = tmp_path / "layer1b.db"
     target = tmp_path / "layer2a.db"
     _make_l1b(source, is_currency="USD", bs_currency="KRW")
+    pinned = _pinned_map(tmp_path)
     conn = sqlite3.connect(source)
     conn.execute("UPDATE fs_is SET net_income_parent=NULL")
     conn.commit()
     conn.close()
 
-    result = run_layer2a_paths(source, target)
+    result = run_layer2a_paths(source, target, indicator_map_path=pinned)
     rows = {row[3]: row for row in _rows(target)}
 
     assert result.status_counts == {"invalid_input": 1, "ok": 2}
@@ -217,10 +235,10 @@ def test_removed_report_and_indicator_delete_stale_rows(tmp_path: Path) -> None:
     source = tmp_path / "layer1b.db"
     target = tmp_path / "layer2a.db"
     _make_l1b(source)
-    run_layer2a_paths(source, target)
+    pinned = _pinned_map(tmp_path)
+    run_layer2a_paths(source, target, indicator_map_path=pinned)
 
-    shipped = Path(__file__).parents[1] / "mystock" / "reference" / "indicator_map.json"
-    payload = json.loads(shipped.read_text(encoding="utf-8"))
+    payload = json.loads(pinned.read_text(encoding="utf-8"))
     payload["indicators"] = payload["indicators"][:2]
     reduced = tmp_path / "reduced.json"
     reduced.write_text(json.dumps(payload), encoding="utf-8")
@@ -372,7 +390,8 @@ def test_l2a_candidate_cannot_follow_reserved_target_symlink_swap(
     target = tmp_path / "layer2a.next.db"
     live = tmp_path / "layer2a.db"
     _make_l1b(source)
-    run_layer2a_paths(source, live)
+    pinned = _pinned_map(tmp_path)
+    run_layer2a_paths(source, live, indicator_map_path=pinned)
     before = _hash(live)
     load_values = runner._load_values
 
@@ -388,8 +407,87 @@ def test_l2a_candidate_cannot_follow_reserved_target_symlink_swap(
 
     monkeypatch.setattr(runner, "_load_values", load_then_swap)
 
-    result = build_layer2a_candidate(source, target)
+    result = build_layer2a_candidate(source, target, indicator_map_path=pinned)
 
     assert result.inserted == 3
     assert not target.is_symlink()
     assert _hash(live) == before
+
+
+def test_loader_resolves_prior_year_and_period_end_market_cap(tmp_path: Path) -> None:
+    source = tmp_path / "layer1b.db"
+    conn = open_layer1b(source)
+    conn.execute(
+        """
+        INSERT INTO corp VALUES ('c1','005930','테스트','Y',12,'00000')
+        """
+    )
+    for period_end, year, equity in (("2024-12-31", "2024", 60), ("2025-12-31", "2025", 100)):
+        conn.execute(
+            """
+            INSERT INTO fiscal_period VALUES
+            (?,?,'11011',?,?,12,?,4,?,0,'resolved','annual_report','{}')
+            """,
+            ("c1", period_end, year, f"{year}-01-01", int(year), period_end),
+        )
+        conn.execute(
+            """
+            INSERT INTO fs_bs (
+                corp_code,period_end,reprt_code,dart_bsns_year,fs_div,currency,
+                total_liabilities,total_equity,total_assets,source_rcept_no
+            ) VALUES ('c1',?,'11011',?,'CFS','KRW',80,?,?,'r1')
+            """,
+            (period_end, year, equity, equity * 3),
+        )
+        conn.execute(
+            """
+            INSERT INTO fs_is (
+                corp_code,period_end,reprt_code,dart_bsns_year,fs_div,sj_div,
+                period_start,period_months,currency,net_income_parent,
+                operating_profit,revenue,source_rcept_no
+            ) VALUES ('c1',?,'11011',?,'CFS','IS',?,12,'KRW',10,20,200,'r1')
+            """,
+            (period_end, year, f"{year}-01-01"),
+        )
+    conn.execute(
+        """
+        INSERT INTO market_cap_daily VALUES
+        ('005930','2025-12-30',1000,NULL,1000,0,'[]')
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    snapshot = load_l1b_snapshot(connect_layer1b_readonly(source))
+    current = next(r for r in snapshot.reports if r.period_end == "2025-12-31")
+    oldest = next(r for r in snapshot.reports if r.period_end == "2024-12-31")
+
+    assert current.prior_statements["fs_bs"]["total_equity"] == 60
+    assert oldest.prior_statements == {}
+    assert current.market_cap['total_market_cap'] == 1000
+
+def test_annual_only_indicators_skip_interim_reports(tmp_path: Path) -> None:
+    source = tmp_path / "layer1b.db"
+    target = tmp_path / "layer2a.db"
+    _make_l1b(source)
+    conn = sqlite3.connect(source)
+    conn.execute(
+        """
+        INSERT INTO fiscal_period VALUES
+        ('c1','2025-03-31','11013','2025','2025-01-01',3,2025,1,
+         '2025-03-31',0,'resolved','carried_forward','{}')
+        """
+    )
+    conn.commit()
+    conn.close()
+    pinned = _pinned_map(tmp_path)
+
+    result = run_layer2a_paths(source, target, indicator_map_path=pinned)
+    by_table = {}
+    for row in _rows(target):
+        by_table.setdefault(row[3], set()).add(row[1])
+
+    assert result.inserted == 5
+    assert by_table["ROE_return_on_ending_equity"] == {"2025-12-31"}
+    assert by_table["OPM_operating_profit_margin"] == {"2025-12-31", "2025-03-31"}
+
