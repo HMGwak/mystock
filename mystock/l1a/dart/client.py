@@ -120,6 +120,19 @@ FILING_FIELDS: tuple[str, ...] = (
     "rm",
 )
 
+DIVIDEND_FIELDS: tuple[str, ...] = (
+    "rcept_no",
+    "corp_cls",
+    "corp_code",
+    "corp_name",
+    "se",
+    "stock_knd",
+    "thstrm",
+    "frmtrm",
+    "lwfr",
+    "stlm_dt",
+)
+
 FINANCIAL_FIELDS: tuple[str, ...] = (
     "rcept_no",
     "reprt_code",
@@ -425,6 +438,17 @@ class DartClient:
             "fs_div": fs_div,
         }
         return self._fetch_json("fnlttSinglAcntAll.json", params, FINANCIAL_FIELDS)
+
+    def fetch_dividends(
+        self, corp_code: str, bsns_year: str, reprt_code: ReportCode = "11011"
+    ) -> DartEnvelope:
+        """alotMatter.json: one corporation's dividend allotment matters for a year.
+
+        Only the annual report (11011) carries dividend facts; there is no
+        CFS/OFS split. Status 013 (no dividend disclosure) is a normal outcome.
+        """
+        params = {"corp_code": corp_code, "bsns_year": bsns_year, "reprt_code": reprt_code}
+        return self._fetch_json("alotMatter.json", params, DIVIDEND_FIELDS)
 
     def _fetch_json(
         self, endpoint: str, params: dict[str, str], fields: tuple[str, ...]

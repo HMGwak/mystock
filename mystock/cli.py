@@ -2,8 +2,13 @@
 
     mystock krx update                                  live fetch, last loaded day -> today
     mystock krx replace --from D --to D                 live re-fetch a window (disabled)
+    mystock krx index-update                            index prices, watermark -> today
+    mystock krx index-backfill --from D --to D          index prices, explicit window
+    mystock krx bond-update                             KTB yields, watermark -> today
+    mystock krx bond-backfill --from D --to D           KTB yields, explicit window
     mystock dart reload                                 rebuild L1a from raw files
     mystock dart backfill --year Y [--max-calls N]      live financials backfill
+    mystock dart dividends --year Y [--max-calls N]     live dividend (alotMatter) collection
     mystock dart filings --from D --to D [--max-calls N] live filing-list collection
     mystock dart filings-update [--max-calls N]         watermark (MAX(rcept_dt)) -> today
     mystock dart reconcile --year Y [--strict]          diagnose filing/financial coverage
@@ -22,6 +27,18 @@ gets closed for free since load_day upserts).
 disabled by default (see ``_KRX_REPLACE_ENABLED`` below) - too destructive to
 trigger by accident.
 
+``krx index-update``/``krx index-backfill`` collect index daily prices
+(idx/kospi_dd_trd, idx/kosdaq_dd_trd) for both index families. Every response
+is first preserved as ``IDX_<INDEX>_<yyyymmdd>.json.gz`` under the KRX raw
+directory, then loaded into ``krx_index_daily`` and verified in place.
+``index-update`` starts from MAX(bas_dd) (inclusive) in that table.
+
+``krx bond-update``/``krx bond-backfill`` collect government-bond daily
+prices/yields (bon/kts_bydd_trd, 국채전문유통시장). Every response is first
+preserved as ``BOND_KTS_<yyyymmdd>.json.gz`` under the KRX raw directory,
+then loaded into ``krx_bond_daily`` and verified in place. ``bond-update``
+starts from MAX(bas_dd) (inclusive) in that table.
+
 ``dart backfill`` falls back from DART_API_KEY to DART_API_KEY_2 (if set) the
 moment the first key reports its daily quota exhausted (020); already-settled
 combinations are skipped for free on rerun (see
@@ -37,6 +54,11 @@ financial-statement re-fetch trigger.  Filing history is not evidence that
 the financial API payload changed.  ``dart reconcile`` reports only payload
 freshness proof failures; ``refetch-stale`` acts on those explicit L1a
 findings rather than on a newer filing receipt.
+
+``dart dividends`` collects alotMatter.json (annual report 11011 only) for the
+same listed universe ``dart backfill`` uses, with the same DART_API_KEY ->
+DART_API_KEY_2 quota fallback. A 013 no-data call still settles the
+(corp, year) combo, so a rerun skips every settled corp without a call.
 """
 
 from __future__ import annotations
@@ -53,6 +75,7 @@ from mystock.l1a.dart import raw as dart_raw
 from mystock.l1a.dart.backfill import BackfillResult, backfill_year, refetch_stale
 from mystock.l1a.dart.client import (
     COMPANY_FIELDS,
+    DIVIDEND_FIELDS,
     FILING_FIELDS,
     FINANCIAL_FIELDS,
     DartClient,
@@ -61,10 +84,16 @@ from mystock.l1a.dart.client import (
     parse_flat_envelope,
     parse_list_envelope,
 )
+from mystock.l1a.dart.dividends import (
+    ANNUAL_REPORT_CODE,
+    DividendCollectionResult,
+    collect_dividends,
+)
 from mystock.l1a.dart.filings import FilingCollectionResult, collect_filings
 from mystock.l1a.dart.load import (
     load_company,
     load_corp_list,
+    load_dividends,
     load_filing_page,
     load_financials,
 )
@@ -74,16 +103,25 @@ from mystock.l1a.dart.reconcile import (
     reconcile_year,
 )
 from mystock.l1a.dart.verify import verify_all
+from mystock.l1a.krx import raw as krx_raw
+from mystock.l1a.krx.bond import load_bond_day, verify_bond_day
+from mystock.l1a.krx.bond import raw_path as bond_raw_path
 from mystock.l1a.krx.client import MARKETS, KrxAuthError, KrxClient, KrxError
+from mystock.l1a.krx.index import load_index_day, verify_index_day
+from mystock.l1a.krx.index import raw_path as index_raw_path
 from mystock.l1a.krx.load import load_day, verify_day
 from mystock.l1b import attached_layer1a
 from mystock.l1b.accounts import derive_accounts
+from mystock.l1b.beta import derive_stock_beta
 from mystock.l1b.corporation import derive_corporation
+from mystock.l1b.dividend import derive_dividend
 from mystock.l1b.filing import derive_filing
 from mystock.l1b.fiscal_calendar import derive_fiscal_calendar
 from mystock.l1b.identity_audit import derive_identity_audit
+from mystock.l1b.index_daily import derive_index_daily
 from mystock.l1b.market_cap import derive_market_cap
 from mystock.l1b.price import derive_price
+from mystock.l1b.rates import derive_rate_daily
 from mystock.l2a.publisher import ReconcileResult
 from mystock.l2a.reports import (
     iso_timestamp,
@@ -195,6 +233,180 @@ def _cmd_krx_update(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _last_loaded_krx_index_date(conn) -> date | None:
+    """MAX(bas_dd) already in krx_index_daily, or None for an empty table."""
+    row = conn.execute("SELECT MAX(bas_dd) AS bas_dd FROM krx_index_daily").fetchone()
+    text = row["bas_dd"] if row else None
+    if text is None:
+        return None
+    return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+
+
+def _fetch_and_load_krx_index_day(conn, client: KrxClient, settings: Settings, day: date) -> int:
+    """One trading day, both index families: raw file first, then DB, verified
+    in place. Returns rows written (0 on a holiday)."""
+    written = 0
+    for index in MARKETS:
+        response = client.fetch_index(index, day)
+        path = index_raw_path(settings.krx_raw_dir, index, day)
+        krx_raw.write(path, response.body)
+        _, rows_written = load_index_day(
+            conn,
+            index=index,
+            bas_dd=day,
+            endpoint=response.endpoint,
+            params=response.params,
+            rows=response.rows,
+            fetched_at=response.fetched_at,
+            http_status=response.http_status,
+            raw_file=path.relative_to(settings.data_root),
+        )
+        problems = verify_index_day(conn, index, day, response.rows)
+        if problems:
+            raise RuntimeError(
+                f"{index} index {day}: DB does not match the fetch that just wrote it"
+                f" ({len(problems)} problems): {problems[:5]}"
+            )
+        written += rows_written
+    return written
+
+
+def _run_krx_index_window(start: date, end: date) -> int:
+    settings = Settings()
+    if settings.krx_api_key is None:
+        print("KRX_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
+        return 2
+
+    conn = open_layer1a(settings.layer1a_db)
+    days = fetches = total_rows = 0
+    try:
+        with KrxClient(settings.krx_api_key.get_secret_value()) as client:
+            cursor = start
+            while cursor <= end:
+                written = _fetch_and_load_krx_index_day(conn, client, settings, cursor)
+                days += 1
+                fetches += len(MARKETS)
+                total_rows += written
+                trading = "" if written else " (no trading)"
+                print(f"  {cursor}: {written} rows{trading}")
+                cursor += timedelta(days=1)
+    except KrxAuthError as exc:
+        print(f"KRX 인증 실패: {exc}", file=sys.stderr)
+        return 2
+    except KrxError as exc:
+        print(f"KRX 수집 실패: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        conn.close()
+
+    print(f"\n{days} days, {fetches} fetches, {total_rows:,} rows written")
+    return 0
+
+
+def _cmd_krx_index_update(_args: argparse.Namespace) -> int:
+    settings = Settings()
+    conn = open_layer1a(settings.layer1a_db)
+    try:
+        start = _last_loaded_krx_index_date(conn)
+    finally:
+        conn.close()
+    if start is None:
+        print("krx_index_daily가 비어 있습니다 - 갱신할 기준일이 없습니다.", file=sys.stderr)
+        print("(처음부터 채우려면 krx index-backfill --from --to 로 넓은 구간을 실행하세요.)")
+        return 2
+    today = datetime.now(KST).date()
+    return _run_krx_index_window(start, today)
+
+
+def _cmd_krx_index_backfill(args: argparse.Namespace) -> int:
+    return _run_krx_index_window(args.since, args.to)
+
+
+def _last_loaded_krx_bond_date(conn) -> date | None:
+    """MAX(bas_dd) already in krx_bond_daily, or None for an empty table."""
+    row = conn.execute("SELECT MAX(bas_dd) AS bas_dd FROM krx_bond_daily").fetchone()
+    text = row["bas_dd"] if row else None
+    if text is None:
+        return None
+    return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
+
+
+def _fetch_and_load_krx_bond_day(conn, client: KrxClient, settings: Settings, day: date) -> int:
+    """One trading day: raw file first, then DB, verified in place. Returns
+    rows written (0 on a holiday)."""
+    response = client.fetch_bond(day)
+    path = bond_raw_path(settings.krx_raw_dir, day)
+    krx_raw.write(path, response.body)
+    _, written = load_bond_day(
+        conn,
+        bas_dd=day,
+        endpoint=response.endpoint,
+        params=response.params,
+        rows=response.rows,
+        fetched_at=response.fetched_at,
+        http_status=response.http_status,
+        raw_file=path.relative_to(settings.data_root),
+    )
+    problems = verify_bond_day(conn, day, response.rows)
+    if problems:
+        raise RuntimeError(
+            f"BOND {day}: DB does not match the fetch that just wrote it"
+            f" ({len(problems)} problems): {problems[:5]}"
+        )
+    return written
+
+
+def _run_krx_bond_window(start: date, end: date) -> int:
+    settings = Settings()
+    if settings.krx_api_key is None:
+        print("KRX_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
+        return 2
+
+    conn = open_layer1a(settings.layer1a_db)
+    days = fetches = total_rows = 0
+    try:
+        with KrxClient(settings.krx_api_key.get_secret_value()) as client:
+            cursor = start
+            while cursor <= end:
+                written = _fetch_and_load_krx_bond_day(conn, client, settings, cursor)
+                days += 1
+                fetches += 1
+                total_rows += written
+                trading = "" if written else " (no trading)"
+                print(f"  {cursor}: {written} rows{trading}")
+                cursor += timedelta(days=1)
+    except KrxAuthError as exc:
+        print(f"KRX 인증 실패: {exc}", file=sys.stderr)
+        return 2
+    except KrxError as exc:
+        print(f"KRX 수집 실패: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        conn.close()
+
+    print(f"\n{days} days, {fetches} fetches, {total_rows:,} rows written")
+    return 0
+
+
+def _cmd_krx_bond_update(_args: argparse.Namespace) -> int:
+    settings = Settings()
+    conn = open_layer1a(settings.layer1a_db)
+    try:
+        start = _last_loaded_krx_bond_date(conn)
+    finally:
+        conn.close()
+    if start is None:
+        print("krx_bond_daily가 비어 있습니다 - 갱신할 기준일이 없습니다.", file=sys.stderr)
+        print("(처음부터 채우려면 krx bond-backfill --from --to 로 넓은 구간을 실행하세요.)")
+        return 2
+    today = datetime.now(KST).date()
+    return _run_krx_bond_window(start, today)
+
+
+def _cmd_krx_bond_backfill(args: argparse.Namespace) -> int:
+    return _run_krx_bond_window(args.since, args.to)
+
+
 def _cmd_krx_replace(args: argparse.Namespace) -> int:
     if not _KRX_REPLACE_ENABLED:
         print("krx replace는 현재 비활성화되어 있습니다 - 코드만 준비된 상태입니다.")
@@ -282,6 +494,27 @@ def _cmd_dart_reload(_args: argparse.Namespace) -> int:
             fin_rows += written
         print(f"dart financials: {len(fin_files)} file(s), {fin_rows:,} rows (no API calls)")
 
+        dividend_files = sorted((settings.dart_raw_dir / "dividends").rglob("*.json.gz"))
+        dividend_rows = 0
+        for path in dividend_files:
+            corp_code, bsns_year = dart_raw.parse_dividends_path(path)
+            status, message, rows = parse_envelope(dart_raw.read_gzip(path), DIVIDEND_FIELDS)
+            _, written = load_dividends(
+                conn,
+                corp_code=corp_code,
+                bsns_year=bsns_year,
+                reprt_code=ANNUAL_REPORT_CODE,  # only 11011 is ever collected
+                rows=rows,
+                api_status=status,
+                api_message=message,
+                raw_file=str(path.relative_to(settings.data_root)),
+            )
+            dividend_rows += written
+        print(
+            f"dart dividends: {len(dividend_files)} file(s),"
+            f" {dividend_rows:,} rows (no API calls)"
+        )
+
         filing_files = sorted((settings.dart_raw_dir / "filings").rglob("*.json.gz"))
         filing_rows = 0
         for path in filing_files:
@@ -360,6 +593,54 @@ def _cmd_dart_backfill(args: argparse.Namespace) -> int:
         f" {combined.combos_skipped_have_data} already had data,"
         f" {combined.calls_made} API calls made,"
         f" {combined.reports_filled} reports newly filled"
+        f"{' (all configured keys exhausted)' if combined.quota_exhausted else ''}"
+    )
+    return 0
+
+
+def _cmd_dart_dividends(args: argparse.Namespace) -> int:
+    settings = Settings()
+    keys = [k for k in (settings.dart_api_key, settings.dart_api_key_2) if k is not None]
+    if not keys:
+        print("DART_API_KEY가 설정되지 않았습니다 (.env).", file=sys.stderr)
+        return 2
+
+    conn = open_layer1a(settings.layer1a_db)
+    combined = DividendCollectionResult()
+    try:
+        for key_index, key in enumerate(keys, start=1):
+            remaining = None if args.max_calls is None else args.max_calls - combined.calls_made
+            if remaining is not None and remaining <= 0:
+                break
+            with DartClient(key.get_secret_value()) as client:
+                result = collect_dividends(
+                    conn,
+                    client,
+                    settings.dart_raw_dir,  # dividends_path() appends "dividends/" itself
+                    settings.data_root,
+                    bsns_year=args.year,
+                    max_calls=remaining,
+                )
+            combined.combos_checked = max(combined.combos_checked, result.combos_checked)
+            combined.combos_skipped_settled = result.combos_skipped_settled
+            combined.calls_made += result.calls_made
+            combined.corps_with_data += result.corps_with_data
+            combined.rows_loaded += result.rows_loaded
+            if not result.quota_exhausted:
+                combined.quota_exhausted = False
+                break
+            combined.quota_exhausted = True
+            if key_index < len(keys):
+                print(f"  key {key_index} quota exhausted, switching to key {key_index + 1}")
+    finally:
+        conn.close()
+
+    print(
+        f"\n{args.year} dividends: {combined.combos_checked} corps checked,"
+        f" {combined.combos_skipped_settled} already settled,"
+        f" {combined.calls_made} API calls made,"
+        f" {combined.corps_with_data} corps with dividend data"
+        f" ({combined.rows_loaded:,} rows)"
         f"{' (all configured keys exhausted)' if combined.quota_exhausted else ''}"
     )
     return 0
@@ -601,6 +882,10 @@ _L1B_STEPS = {
     "filing": derive_filing,
     "accounts": derive_accounts,
     "market_cap": derive_market_cap,
+    "index_daily": derive_index_daily,
+    "dividend": derive_dividend,
+    "beta": derive_stock_beta,
+    "rate_daily": derive_rate_daily,
 }
 
 
@@ -620,9 +905,17 @@ def _cmd_l1b_build(args: argparse.Namespace) -> int:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 for step in steps:
-                    results.append(
-                        (step, _L1B_STEPS[step](conn, settings.layer1a_db, commit=False))
-                    )
+                    step_fn = _L1B_STEPS[step]
+                    if step in {"price", "market_cap", "beta"}:
+                        written = step_fn(
+                            conn,
+                            settings.layer1a_db,
+                            commit=False,
+                            full=getattr(args, "full", False),
+                        )
+                    else:
+                        written = step_fn(conn, settings.layer1a_db, commit=False)
+                    results.append((step, written))
             except Exception:
                 conn.rollback()
                 raise
@@ -679,9 +972,15 @@ def _cmd_status(_args: argparse.Namespace) -> int:
             "SELECT MIN(bas_dd), MAX(bas_dd), COUNT(DISTINCT bas_dd),"
             " COUNT(DISTINCT isu_cd) FROM krx_daily_quote"
         ).fetchone()
+        index_rows = conn.execute("SELECT COUNT(*) FROM krx_index_daily").fetchone()[0]
+        index_span = conn.execute(
+            "SELECT MIN(bas_dd), MAX(bas_dd), COUNT(DISTINCT bas_dd),"
+            " COUNT(DISTINCT idx_nm) FROM krx_index_daily"
+        ).fetchone()
         corp = conn.execute("SELECT COUNT(*) FROM dart_corp").fetchone()[0]
         company = conn.execute("SELECT COUNT(*) FROM dart_company").fetchone()[0]
         financial = conn.execute("SELECT COUNT(*) FROM dart_financial_row").fetchone()[0]
+        dividend = conn.execute("SELECT COUNT(*) FROM dart_dividend").fetchone()[0]
         filing = conn.execute("SELECT COUNT(*) FROM dart_filing").fetchone()[0]
         filing_fetches = conn.execute(
             "SELECT COUNT(*) FROM fetch WHERE source='dart' AND endpoint='list.json'"
@@ -695,9 +994,14 @@ def _cmd_status(_args: argparse.Namespace) -> int:
     if span[0]:
         print(f"  date range     : {span[0]} ~ {span[1]}  ({span[2]:,} days)")
         print(f"  issues         : {span[3]:,}")
+    print(f"  krx indices    : {index_rows:,}")
+    if index_span[0]:
+        print(f"  index range    : {index_span[0]} ~ {index_span[1]}  ({index_span[2]:,} days)")
+        print(f"  index names    : {index_span[3]:,}")
     print(f"  dart corp      : {corp:,}")
     print(f"  dart company   : {company:,}")
     print(f"  dart financial : {financial:,}")
+    print(f"  dart dividend  : {dividend:,}")
     print(f"  dart filing    : {filing:,} ({filing_fetches:,} list.json pages fetched)")
     return 0
 
@@ -796,11 +1100,40 @@ def build_parser() -> argparse.ArgumentParser:
     replace.add_argument("--to", required=True, type=_iso_date, help="종료일")
     replace.set_defaults(func=_cmd_krx_replace)
 
+    index_update = krx_sub.add_parser(
+        "index-update", help="지수 일별시세: 마지막 적재일(포함)부터 오늘까지 라이브 갱신"
+    )
+    index_update.set_defaults(func=_cmd_krx_index_update)
+
+    index_backfill = krx_sub.add_parser(
+        "index-backfill", help="지수 일별시세: 지정 구간 라이브 수집"
+    )
+    index_backfill.add_argument(
+        "--from", dest="since", required=True, type=_iso_date, help="시작일"
+    )
+    index_backfill.add_argument("--to", required=True, type=_iso_date, help="종료일")
+    index_backfill.set_defaults(func=_cmd_krx_index_backfill)
+
+    bond_update = krx_sub.add_parser(
+        "bond-update", help="국채 수익률: 마지막 적재일(포함)부터 오늘까지 라이브 갱신"
+    )
+    bond_update.set_defaults(func=_cmd_krx_bond_update)
+
+    bond_backfill = krx_sub.add_parser(
+        "bond-backfill", help="국채 수익률: 지정 구간 라이브 수집"
+    )
+    bond_backfill.add_argument(
+        "--from", dest="since", required=True, type=_iso_date, help="시작일"
+    )
+    bond_backfill.add_argument("--to", required=True, type=_iso_date, help="종료일")
+    bond_backfill.set_defaults(func=_cmd_krx_bond_backfill)
+
     dart = sub.add_parser("dart", help="DART OpenAPI 기업목록·프로필·재무제표")
     dart_sub = dart.add_subparsers(dest="dart_command", required=True)
 
     dart_reload = dart_sub.add_parser(
-        "reload", help="원본 파일에서 L1a 재적재 (corp/company/financials/filings, API 호출 없음)"
+        "reload",
+        help="원본 파일에서 L1a 재적재 (corp/company/financials/filings/dividends, API 호출 없음)",
     )
     dart_reload.set_defaults(func=_cmd_dart_reload)
 
@@ -815,6 +1148,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--report-codes", default="11011,11012,11013,11014", help="comma-separated"
     )
     dart_backfill.set_defaults(func=_cmd_dart_backfill)
+
+    dart_dividends = dart_sub.add_parser(
+        "dividends",
+        help="상장사 배당(alotMatter, 사업보고서) 라이브 수집 (쿼터 소진 시 2차 키 자동 전환)",
+    )
+    dart_dividends.add_argument("--year", required=True, help="bsns_year (예: 2024)")
+    dart_dividends.add_argument(
+        "--max-calls", type=int, default=None, help="cap TOTAL API calls this run (all keys)"
+    )
+    dart_dividends.set_defaults(func=_cmd_dart_dividends)
 
     dart_filings = dart_sub.add_parser(
         "filings", help="DART list.json 공시목록을 기간별로 수집 (3개월 창·페이지 순회)"
@@ -879,6 +1222,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     l1b_build.add_argument(
         "--only", default=None, help=f"콤마로 구분된 단계만 실행 ({','.join(_L1B_STEPS)})"
+    )
+    l1b_build.add_argument(
+        "--full",
+        action="store_true",
+        help="전체 재빌드 (기본은 시계열 워터마크 증분)",
     )
     l1b_build.set_defaults(func=_cmd_l1b_build)
 

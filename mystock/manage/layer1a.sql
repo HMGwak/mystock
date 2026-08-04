@@ -67,6 +67,45 @@ CREATE TABLE IF NOT EXISTS krx_daily_quote (
 CREATE INDEX IF NOT EXISTS ix_krx_daily_quote_isu_cd ON krx_daily_quote (isu_cd);
 
 
+-- KRX index daily prices (idx/kospi_dd_trd, idx/kosdaq_dd_trd). One row per
+-- (trading day, index class, index name) - every row the API sends is kept,
+-- not just the 코스피/코스닥 composites. Unlike krx_daily_quote this table is
+-- a typed projection: close_price/fluctuation_rate are REAL (thousands
+-- separators stripped at load; '' stays NULL, never zero), because that is
+-- the only form anything queries. The verbatim 12-field response is preserved
+-- in the IDX_<INDEX>_<yyyymmdd>.json.gz raw files, from which this table can
+-- be rebuilt at any time.
+CREATE TABLE IF NOT EXISTS krx_index_daily (
+    fetch_id         INTEGER NOT NULL REFERENCES fetch (id),
+    bas_dd           TEXT    NOT NULL,  -- BAS_DD      기준일자 YYYYMMDD
+    idx_clss         TEXT    NOT NULL,  -- IDX_CLSS    KOSPI | KOSDAQ
+    idx_nm           TEXT    NOT NULL,  -- IDX_NM      지수명 (코스피, 코스닥, ...)
+    close_price      REAL,              -- CLSPRC_IDX  종가 지수
+    fluctuation_rate REAL,              -- FLUC_RT     등락률
+    PRIMARY KEY (bas_dd, idx_clss, idx_nm)
+) STRICT;
+
+
+-- KRX government-bond daily prices/yields (bon/kts_bydd_trd,
+-- 국채전문유통시장). One row per (trading day, issue) - every row the API
+-- sends is kept, across all maturities and bond types. Like krx_index_daily
+-- this table is a typed projection: close_price/close_yield are REAL
+-- (thousands separators stripped at load; '' stays NULL, never zero),
+-- because that is the only form anything queries. The verbatim 17-field
+-- response is preserved in the BOND_KTS_<yyyymmdd>.json.gz raw files, from
+-- which this table can be rebuilt at any time.
+CREATE TABLE IF NOT EXISTS krx_bond_daily (
+    fetch_id      INTEGER NOT NULL REFERENCES fetch (id),
+    bas_dd        TEXT    NOT NULL,  -- BAS_DD           기준일자 YYYYMMDD
+    isu_cd        TEXT    NOT NULL,  -- ISU_CD           종목코드
+    isu_nm        TEXT    NOT NULL,  -- ISU_NM           종목명
+    gov_bond_type TEXT,              -- GOVBND_ISU_TP_NM 국채발행종류 (국고채권, ...)
+    close_price   REAL,              -- CLSPRC           종가
+    close_yield   REAL,              -- CLSPRC_YD        종가 수익률
+    PRIMARY KEY (bas_dd, isu_cd)
+) STRICT;
+
+
 -- DART corp roster (corpCode.xml). Latest-per-corp_code, not a dated snapshot:
 -- a full pull is 118,578 rows and most of it is unchanged day to day, so
 -- accumulating one full copy per pull would be pointless bulk, not
@@ -189,3 +228,32 @@ CREATE INDEX IF NOT EXISTS ix_dart_financial_row_corp_year
     ON dart_financial_row (corp_code, bsns_year, reprt_code);
 CREATE INDEX IF NOT EXISTS ix_dart_financial_row_rcept_no
     ON dart_financial_row (rcept_no);
+
+
+-- DART dividend allotment matters (alotMatter.json); only the annual report
+-- (reprt_code 11011) carries these facts. One row per
+-- (corp, year, report, se, stock_knd) - the response's natural grain, e.g.
+-- "주당 현금배당금(원)" appears once per stock kind (보통주/우선주). Values are
+-- stored verbatim ("1,446", "-"); interpretation happens in L1b.
+--
+-- Unlike dart_financial_row this table upserts by natural key: alotMatter
+-- stays under the ux_fetch_key params-unique index (one fetch ledger row per
+-- params), so a corrected payload refreshes values in place rather than
+-- appending a parallel copy.
+CREATE TABLE IF NOT EXISTS dart_dividend (
+    fetch_id   INTEGER NOT NULL REFERENCES fetch (id),
+    corp_code  TEXT NOT NULL,   -- corp_code (request param; also on every row)
+    bsns_year  TEXT NOT NULL,   -- bsns_year (request param; not a response field)
+    reprt_code TEXT NOT NULL,   -- reprt_code (request param; not a response field)
+    rcept_no   TEXT,            -- rcept_no
+    se         TEXT NOT NULL,   -- se         구분 (e.g. 주당 현금배당금(원))
+    stock_knd  TEXT NOT NULL,   -- stock_knd  주식종류 (보통주 | 우선주)
+    thstrm     TEXT,            -- thstrm     당기
+    frmtrm     TEXT,            -- frmtrm     전기
+    lwfr       TEXT,            -- lwfr       전전기
+    stlm_dt    TEXT,            -- stlm_dt    결산기준일
+    PRIMARY KEY (corp_code, bsns_year, reprt_code, se, stock_knd)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS ix_dart_dividend_corp_year
+    ON dart_dividend (corp_code, bsns_year, reprt_code);

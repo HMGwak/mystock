@@ -29,6 +29,17 @@ CORP_COLUMNS = CORP_FIELDS
 COMPANY_COLUMNS = COMPANY_FIELDS
 FILING_COLUMNS = FILING_FIELDS
 FINANCIAL_COLUMNS = FINANCIAL_FIELDS
+# Identity (corp_code, bsns_year, reprt_code) comes from the request params -
+# alotMatter rows carry no reprt_code/bsns_year fields of their own.
+DIVIDEND_COLUMNS: tuple[str, ...] = (
+    "rcept_no",
+    "se",
+    "stock_knd",
+    "thstrm",
+    "frmtrm",
+    "lwfr",
+    "stlm_dt",
+)
 
 
 def params_json(params: dict[str, str]) -> str:
@@ -264,6 +275,91 @@ def load_filing_page(
                 )
                 inserted += cursor.rowcount
     return fetch_id, inserted
+
+
+# --- dart_dividend (alotMatter.json): one ledger row per call, upsert rows ----
+
+
+def load_dividends(
+    conn: sqlite3.Connection,
+    *,
+    corp_code: str,
+    bsns_year: str,
+    reprt_code: str,
+    rows: list[Row],
+    api_status: str | None,
+    api_message: str | None,
+    fetched_at: str | None = None,
+    http_status: int | None = None,
+    raw_file: str | None = None,
+    resume_existing_raw: bool = True,
+) -> tuple[int, int]:
+    """Insert one alotMatter fetch attempt and upsert its response rows.
+
+    Like load_financials, a 013 no-data call is still recorded in the fetch
+    ledger (row_count 0) - that ledger row is what settles the combo for
+    reruns. Unlike financials there is no correction-append semantics here:
+    alotMatter stays under the fetch params-unique index, so a re-observed
+    payload refreshes its dart_dividend rows by natural key instead.
+
+    Returns (fetch_id, rows_written). ``rows_written`` is 0 on a resume-skip.
+    """
+    with conn:
+        if resume_existing_raw and raw_file is not None:
+            existing = conn.execute(
+                "SELECT id FROM fetch WHERE source='dart'"
+                " AND endpoint='alotMatter.json' AND raw_file = ?",
+                (raw_file,),
+            ).fetchone()
+            if existing is not None:
+                return int(existing[0]), 0
+        fetch_id = _record_fetch(
+            conn,
+            endpoint="alotMatter.json",
+            params={
+                "corp_code": corp_code,
+                "bsns_year": bsns_year,
+                "reprt_code": reprt_code,
+            },
+            row_count=len(rows),
+            fetched_at=fetched_at,
+            http_status=http_status,
+            api_status=api_status,
+            api_message=api_message,
+            raw_file=raw_file,
+            upsert=True,
+        )
+        for row in rows:
+            conn.execute(
+                """
+                INSERT INTO dart_dividend (fetch_id, corp_code, bsns_year, reprt_code,
+                                           rcept_no, se, stock_knd, thstrm, frmtrm,
+                                           lwfr, stlm_dt)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (corp_code, bsns_year, reprt_code, se, stock_knd)
+                DO UPDATE SET
+                    fetch_id = excluded.fetch_id,
+                    rcept_no = excluded.rcept_no,
+                    thstrm   = excluded.thstrm,
+                    frmtrm   = excluded.frmtrm,
+                    lwfr     = excluded.lwfr,
+                    stlm_dt  = excluded.stlm_dt
+                """,
+                (
+                    fetch_id,
+                    corp_code,
+                    bsns_year,
+                    reprt_code,
+                    row.get("rcept_no"),
+                    row.get("se") or "",  # NOT NULL key columns: '' when absent
+                    row.get("stock_knd") or "",
+                    row.get("thstrm"),
+                    row.get("frmtrm"),
+                    row.get("lwfr"),
+                    row.get("stlm_dt"),
+                ),
+            )
+    return fetch_id, len(rows)
 
 
 # --- dart_financial_row (fnlttSinglAcntAll.json): append on genuinely new data ---

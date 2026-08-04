@@ -6,6 +6,7 @@ data/l1_raw/dart/ are readable without re-fetching:
   dart/corplist/corpCode_<yyyymmdd>.zip
   dart/company/<corp_code>.json.gz
   dart/financials/<corp_code>/<bsns_year>/<reprt_code>_<fs_div>[_<rcept_no>].json.gz
+  dart/dividends/<corp_code>/<bsns_year>[_<rcept_no>].json.gz
 """
 
 from __future__ import annotations
@@ -60,6 +61,29 @@ def financials_path(
     return path.with_name(path.name.removesuffix(".json.gz") + f"_{digest}.json.gz")
 
 
+def dividends_path(
+    dart_raw_dir: Path,
+    corp_code: str,
+    bsns_year: str,
+    rcept_no: str | None,
+    *,
+    body: bytes | None = None,
+) -> Path:
+    """Append-only alotMatter raw path: dividends/<corp_code>/<year>[_<rcept_no>].json.gz
+
+    Only reprt_code 11011 is collected, so the year alone names the file; a
+    receipt suffix (and the same content-digest fallback as financials) keeps
+    a corrected payload from overwriting the earlier preserved one.
+    """
+    suffix = f"_{rcept_no}" if rcept_no else ""
+    name = f"{bsns_year}{suffix}.json.gz"
+    path = Path(dart_raw_dir) / "dividends" / corp_code / name
+    if body is None or not path.exists() or read_gzip(path) == body:
+        return path
+    digest = hashlib.sha256(body).hexdigest()
+    return path.with_name(path.name.removesuffix(".json.gz") + f"_{digest}.json.gz")
+
+
 def write_bytes(path: Path, body: bytes) -> Path:
     """Write raw bytes as-is (corpCode.xml ships already zipped)."""
     path = Path(path)
@@ -97,6 +121,17 @@ def parse_financials_path(path: Path) -> tuple[str, str, str, str, str | None]:
     reprt_code, fs_div = parts[0], parts[1]
     rcept_no = parts[2] if len(parts) > 2 else None
     return corp_code, bsns_year, reprt_code, fs_div, rcept_no
+
+
+def parse_dividends_path(path: Path) -> tuple[str, str]:
+    """Recover (corp_code, bsns_year) from a dividends raw path.
+
+    Path shape: .../dividends/<corp_code>/<bsns_year>[_<rcept_no|digest>].json.gz
+    """
+    path = Path(path)
+    corp_code = path.parent.name
+    stem = path.name.removesuffix(".json.gz")
+    return corp_code, stem.split("_")[0]
 
 
 def read_bytes(path: Path) -> bytes:

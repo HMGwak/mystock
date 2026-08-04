@@ -1,8 +1,11 @@
 """KRX OpenAPI client.
 
 Endpoints (verified against the live service):
-  GET https://data-dbg.krx.co.kr/svc/apis/sto/stk_bydd_trd   KOSPI
-  GET https://data-dbg.krx.co.kr/svc/apis/sto/ksq_bydd_trd   KOSDAQ
+  GET https://data-dbg.krx.co.kr/svc/apis/sto/stk_bydd_trd   KOSPI quotes
+  GET https://data-dbg.krx.co.kr/svc/apis/sto/ksq_bydd_trd   KOSDAQ quotes
+  GET https://data-dbg.krx.co.kr/svc/apis/idx/kospi_dd_trd   KOSPI indices
+  GET https://data-dbg.krx.co.kr/svc/apis/idx/kosdaq_dd_trd  KOSDAQ indices
+  GET https://data-dbg.krx.co.kr/svc/apis/bon/kts_bydd_trd   KTB yields
 
 Auth is the ``AUTH_KEY`` header; ``basDd`` (YYYYMMDD) is the only parameter and
 historical dates work. The response is ``{"OutBlock_1": [rows]}`` with every
@@ -35,7 +38,7 @@ ENDPOINTS: dict[Market, str] = {
     "KOSDAQ": "sto/ksq_bydd_trd",
 }
 
-# The 15 OutBlock_1 fields, in the order the API returns them.
+# The 15 quote OutBlock_1 fields, in the order the API returns them.
 FIELDS: tuple[str, ...] = (
     "BAS_DD",
     "ISU_CD",
@@ -54,6 +57,52 @@ FIELDS: tuple[str, ...] = (
     "LIST_SHRS",
 )
 
+INDEX_ENDPOINTS: dict[Market, str] = {
+    "KOSPI": "idx/kospi_dd_trd",
+    "KOSDAQ": "idx/kosdaq_dd_trd",
+}
+
+# The 12 index OutBlock_1 fields, in the order the API returns them. Header
+# rows (e.g. "코스피 (외국주포함)") send "" for the price fields.
+INDEX_FIELDS: tuple[str, ...] = (
+    "BAS_DD",
+    "IDX_CLSS",
+    "IDX_NM",
+    "CLSPRC_IDX",
+    "CMPPREVDD_IDX",
+    "FLUC_RT",
+    "OPNPRC_IDX",
+    "HGPRC_IDX",
+    "LWPRC_IDX",
+    "ACC_TRDVOL",
+    "ACC_TRDVAL",
+    "MKTCAP",
+)
+
+BOND_ENDPOINT = "bon/kts_bydd_trd"
+
+# The 17 bond OutBlock_1 fields, in the order the API returns them
+# (bon/kts_bydd_trd, 국채전문유통시장). All values arrive as strings.
+BOND_FIELDS: tuple[str, ...] = (
+    "BAS_DD",
+    "MKT_NM",
+    "ISU_CD",
+    "ISU_NM",
+    "BND_EXP_TP_NM",
+    "GOVBND_ISU_TP_NM",
+    "CLSPRC",
+    "CMPPREVDD_PRC",
+    "CLSPRC_YD",
+    "OPNPRC",
+    "OPNPRC_YD",
+    "HGPRC",
+    "HGPRC_YD",
+    "LWPRC",
+    "LWPRC_YD",
+    "ACC_TRDVOL",
+    "ACC_TRDVAL",
+)
+
 Row = dict[str, str]
 
 
@@ -69,7 +118,9 @@ class KrxAuthError(KrxError):
 class KrxResponse:
     """One KRX call: the parsed rows plus the exact bytes that produced them."""
 
-    market: Market
+    # Endpoint family label: a Market for quotes/indices, "BOND" for the
+    # single government-bond endpoint.
+    market: str
     bas_dd: date
     endpoint: str
     params: dict[str, str]
@@ -143,6 +194,37 @@ class KrxClient:
             market=market,
             bas_dd=bas_dd,
             endpoint=endpoint,
+            params=params,
+            fetched_at=datetime.now(UTC).isoformat(timespec="milliseconds"),
+            http_status=http_status,
+            rows=parse_rows(body),
+            body=body,
+        )
+
+    def fetch_index(self, index: Market, bas_dd: date) -> KrxResponse:
+        """Fetch one index-family-day. Empty rows on a non-trading day is normal."""
+        endpoint = INDEX_ENDPOINTS[index]
+        params = params_for(bas_dd)
+        body, http_status = self._get_with_retry(endpoint, params)
+        return KrxResponse(
+            market=index,
+            bas_dd=bas_dd,
+            endpoint=endpoint,
+            params=params,
+            fetched_at=datetime.now(UTC).isoformat(timespec="milliseconds"),
+            http_status=http_status,
+            rows=parse_rows(body),
+            body=body,
+        )
+
+    def fetch_bond(self, bas_dd: date) -> KrxResponse:
+        """Fetch one bond-market day. Empty rows on a non-trading day is normal."""
+        params = params_for(bas_dd)
+        body, http_status = self._get_with_retry(BOND_ENDPOINT, params)
+        return KrxResponse(
+            market="BOND",
+            bas_dd=bas_dd,
+            endpoint=BOND_ENDPOINT,
             params=params,
             fetched_at=datetime.now(UTC).isoformat(timespec="milliseconds"),
             http_status=http_status,
