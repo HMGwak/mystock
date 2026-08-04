@@ -1,7 +1,97 @@
 {
   "schema_version": 1,
-  "note": "Korea ERP = US implied ERP (FCFE, Damodaran histimpl.xls) + Korea CRP (0.64%, ctryprem.xlsx Jan-2026). available_at = 다음 해 1월 15일 (Damodaran 연간 갱신 공개 시점 근사). 2025년 빈티지 검증: 4.23+0.64=4.87% == 그의 2026-01 공표 한국 ERP 4.87% 일치. Korea CRP의 연도별 빈티지는 미공개라 현재값 상수 적용 (Aa2 등급 안정).",
+  "note": "Korea ERP = US implied ERP (FCFE, Damodaran histimpl.xls) + Korea CRP (0.64%, ctryprem.xlsx Jan-2026). available_at = 다음 해 1월 15일 (Damodaran 연간 갱신 공개 시점 근사). 2010-2018: retrospective fill from 2026-vintage histimpl.xls. Korea CRP의 연도별 빈티지는 미공개라 현재값 상수 적용 (Aa2 등급 안정).",
   "entries": [
+    {
+      "year": 2010,
+      "value": 0.0729,
+      "observation_date": "2010-12-31",
+      "available_at": "2011-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2010+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.066521,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2011,
+      "value": 0.0836,
+      "observation_date": "2011-12-31",
+      "available_at": "2012-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2011+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.077171,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2012,
+      "value": 0.0782,
+      "observation_date": "2012-12-31",
+      "available_at": "2013-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2012+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.071849,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2013,
+      "value": 0.0645,
+      "observation_date": "2013-12-31",
+      "available_at": "2014-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2013+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.058133,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2014,
+      "value": 0.0613,
+      "observation_date": "2014-12-31",
+      "available_at": "2015-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2014+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.054889,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2015,
+      "value": 0.0584,
+      "observation_date": "2015-12-31",
+      "available_at": "2016-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2015+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.052017,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2016,
+      "value": 0.055,
+      "observation_date": "2016-12-31",
+      "available_at": "2017-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2016+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.048624,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2017,
+      "value": 0.0531,
+      "observation_date": "2017-12-31",
+      "available_at": "2018-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2017+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.046731,
+      "korea_crp": 0.0064
+    },
+    {
+      "year": 2018,
+      "value": 0.0656,
+      "observation_date": "2018-12-31",
+      "available_at": "2019-01-15",
+      "source_version": "damodaran_histimpl_fcfe_2018+ctryprem_2026",
+      "method": "us_implied_fcfe_plus_korea_crp",
+      "us_implied_erp": 0.059174,
+      "korea_crp": 0.0064
+    },
     {
       "year": 2019,
       "value": 0.0584,
