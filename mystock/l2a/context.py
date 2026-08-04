@@ -51,6 +51,14 @@ class SnapshotValue:
         )
 
 
+def _plain_number(value: object) -> str:
+    """Format an int/float database value without scientific notation."""
+    if isinstance(value, float):
+        text = f"{value:.10f}".rstrip("0").rstrip(".")
+        return text if text not in {"", "-0"} else "0"
+    return str(value)
+
+
 def fallback_unit_of(report: ReportSnapshot) -> str:
     known_units = {
         str(row["currency"]).strip()
@@ -71,7 +79,7 @@ def _resolve_reference(
         if series:
             eligible = [(d, y) for d, y in series if d <= report.period_end]
             if eligible:
-                value = parse_amount(str(eligible[-1][1]))
+                value = parse_amount(_plain_number(eligible[-1][1]))
         if value is None:
             value = _latest_available(reference.risk_free, report.period_end, "ktb10y")
         return Quantity(value, "1")
@@ -134,20 +142,20 @@ def _input_quantities(
         if reference.table == "market_cap_daily":
             cap_raw = report.market_cap.get(reference.column)
             inputs[variable] = Quantity(
-                None if cap_raw is None else parse_amount(cap_raw), "KRW"
+                None if cap_raw is None else parse_amount(_plain_number(cap_raw)), "KRW"
             )
             continue
         if reference.table == "dividend":
             row = report.dividends.get(reference.stock_kind or "")
             dividend_raw = None if row is None else row.get(reference.column)
             inputs[variable] = Quantity(
-                None if dividend_raw is None else parse_amount(str(dividend_raw)),
+                None if dividend_raw is None else parse_amount(_plain_number(dividend_raw)),
                 "%",
             )
             continue
         if reference.table == "stock_beta":
             inputs[variable] = Quantity(
-                None if report.beta is None else parse_amount(str(report.beta)),
+                None if report.beta is None else parse_amount(_plain_number(report.beta)),
                 "1",
             )
             continue
