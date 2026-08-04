@@ -206,9 +206,7 @@ CREATE TABLE IF NOT EXISTS dart_financial_row (
     corp_code           TEXT,           -- corp_code
     sj_div               TEXT,          -- sj_div          BS|IS|CIS|CF|SCE
     sj_nm                TEXT,          -- sj_nm           (dropped by the old normalizer, kept here)
-    account_id           TEXT,          -- account_id      incl. sentinel, stored verbatim
-    account_nm           TEXT,          -- account_nm
-    account_detail       TEXT,          -- account_detail  incl. '-' sentinel, stored verbatim
+    account_pk           INTEGER NOT NULL REFERENCES dart_account (account_pk),
     thstrm_nm            TEXT,          -- thstrm_nm       (dropped by the old normalizer, kept here)
     thstrm_amount        TEXT,          -- thstrm_amount
     thstrm_add_amount    TEXT,          -- thstrm_add_amount
@@ -223,6 +221,17 @@ CREATE TABLE IF NOT EXISTS dart_financial_row (
     currency             TEXT,          -- currency        KRW | USD - not a scale unit
     PRIMARY KEY (fetch_id, response_pos)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS dart_account (
+    account_pk           INTEGER PRIMARY KEY,
+    account_id           TEXT NOT NULL,  -- verbatim incl. '-' sentinel; '' for NULL
+    account_nm           TEXT NOT NULL,  -- verbatim; '' for NULL
+    account_detail       TEXT NOT NULL,  -- verbatim incl. '-' sentinel; '' for NULL
+    UNIQUE (account_id, account_nm, account_detail)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS ix_dart_financial_row_account
+    ON dart_financial_row (account_pk);
 
 CREATE INDEX IF NOT EXISTS ix_dart_financial_row_corp_year
     ON dart_financial_row (corp_code, bsns_year, reprt_code);

@@ -56,6 +56,10 @@ def conn(tmp_path: Path):
         " VALUES (0, 'dart', 'bootstrap', '{}', '2026-01-01T00:00:00Z', 0)"
     )
     connection.execute(
+        "INSERT INTO dart_account (account_id, account_nm, account_detail)"
+        " VALUES ('ifrs-full_Assets', '자산총계', '')"
+    )
+    connection.execute(
         "INSERT INTO dart_corp (fetch_id, corp_code, corp_name, corp_eng_name, stock_code,"
         " modify_date) VALUES (0, ?, 'x', 'x', '000000', '20260101')",
         (CORP_A,),
@@ -143,7 +147,9 @@ def test_already_have_data_skips_without_any_call(conn, tmp_path: Path) -> None:
 
     conn.execute(
         "INSERT INTO dart_financial_row (fetch_id, response_pos, fs_div, corp_code,"
-        " bsns_year, reprt_code) VALUES (0, 0, 'CFS', ?, '2025', '11012')",
+        " bsns_year, reprt_code, account_pk)"
+        " VALUES (0, 0, 'CFS', ?, '2025', '11012',"
+        " (SELECT account_pk FROM dart_account LIMIT 1))",
         (CORP_A,),
     )
     conn.commit()
@@ -193,7 +199,9 @@ def test_refetch_stale_bypasses_has_report_and_attempted_fs_divs(conn, tmp_path:
     """A combo backfill_year would skip forever must still get refetched."""
     conn.execute(
         "INSERT INTO dart_financial_row (fetch_id, response_pos, fs_div, corp_code,"
-        " bsns_year, reprt_code, rcept_no) VALUES (0, 0, 'CFS', ?, '2025', '11012', 'old')",
+        " bsns_year, reprt_code, rcept_no, account_pk)"
+        " VALUES (0, 0, 'CFS', ?, '2025', '11012', 'old',"
+        " (SELECT account_pk FROM dart_account LIMIT 1))",
         (CORP_A,),
     )
     conn.execute(

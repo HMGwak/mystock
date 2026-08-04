@@ -253,13 +253,16 @@ def test_rate_daily_keeps_only_nominal_ktb_benchmarks(tmp_path: Path) -> None:
         "VALUES ('krx','bon/kts_bydd_trd','{}','2025-12-30T00:00:00Z')"
     )
     l1a.execute(
-        "INSERT INTO krx_bond_daily VALUES (1,'20251230','KR1','국고03250-3512(25-11)','지표',100,3.385)"
+        "INSERT INTO krx_bond_daily"
+        " VALUES (1,'20251230','KR1','국고03250-3512(25-11)','지표',100,3.385)"
     )
     l1a.execute(
-        "INSERT INTO krx_bond_daily VALUES (1,'20251230','KR2','물가00750-3406(24-6)','지표',100,0.959)"
+        "INSERT INTO krx_bond_daily"
+        " VALUES (1,'20251230','KR2','물가00750-3406(24-6)','지표',100,0.959)"
     )
     l1a.execute(
-        "INSERT INTO krx_bond_daily VALUES (1,'20251230','KR3','국고02750-2812(25-10)','지표',100,2.952)"
+        "INSERT INTO krx_bond_daily"
+        " VALUES (1,'20251230','KR3','국고02750-2812(25-10)','지표',100,2.952)"
     )
     l1a.commit()
     l1a.close()
