@@ -116,6 +116,10 @@ def test_candidate_build_validates_exact_schema_and_is_logically_deterministic(
         "market_cap_daily",
         "meta",
         "price_daily",
+    "dividend",
+    "index_daily",
+    "stock_beta",
+    "rate_daily",
     }
     assert set(first.table_counts) == expected_tables
     assert first.foreign_key_violations == 0

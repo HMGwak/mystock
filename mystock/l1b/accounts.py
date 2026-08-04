@@ -34,6 +34,13 @@ _BS_COLUMNS = (
     "non_current_liabilities",
     "inventories",
     "trade_receivables",
+    "cash_and_equivalents",
+    "short_term_financial_assets",
+    "short_term_borrowings",
+    "current_long_term_borrowings",
+    "current_bonds",
+    "long_term_borrowings",
+    "bonds_payable",
 )
 _IS_COLUMNS = (
     "profit_before_tax",
@@ -44,6 +51,7 @@ _IS_COLUMNS = (
     "revenue",
     "finance_income",
     "finance_costs",
+    "interest_expense",
     "cost_of_sales",
     "gross_profit",
     "sga",

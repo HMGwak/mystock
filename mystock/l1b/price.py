@@ -38,6 +38,7 @@ JOIN (
     FROM l1a.dart_corp
     WHERE trim(stock_code) <> ''
 ) listed ON listed.stock_code = q.isu_cd
+WHERE q.bas_dd >= ?
 ON CONFLICT (stock_code, trade_date) DO UPDATE SET
     isu_nm        = excluded.isu_nm,
     mkt_nm        = excluded.mkt_nm,
@@ -53,14 +54,23 @@ ON CONFLICT (stock_code, trade_date) DO UPDATE SET
 
 
 def derive_price(
-    l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str, *, commit: bool = True
+    l1b_conn: sqlite3.Connection,
+    layer1a_db_path: Path | str,
+    *,
+    commit: bool = True,
+    full: bool = False,
 ) -> int:
     """Rebuild price_daily from layer1a.db. Idempotent - rerunning
     overwrites each (stock_code, trade_date) with the same values. Returns
     the number of rows inserted or updated."""
+    watermark = ""
+    if not full:
+        row = l1b_conn.execute("SELECT MAX(trade_date) FROM price_daily").fetchone()
+        if row[0]:
+            watermark = row[0].replace("-", "")
     with (
         attached_layer1a(l1b_conn, layer1a_db_path),
         l1b_write_transaction(l1b_conn, commit=commit),
     ):
-        l1b_conn.execute(_UPSERT_SQL)
+        l1b_conn.execute(_UPSERT_SQL, (watermark,))
         return l1b_conn.execute("SELECT changes()").fetchone()[0]

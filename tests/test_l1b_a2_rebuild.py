@@ -188,3 +188,93 @@ def test_new_l1b_rebuild_is_deterministic_without_network(tmp_path: Path) -> Non
     finally:
         first.close()
         second.close()
+
+
+def test_incremental_build_matches_full_rebuild(tmp_path: Path) -> None:
+    l1a_path = tmp_path / "l1a.db"
+    l1a = open_layer1a(l1a_path)
+    for day in (date(2026, 7, 30), date(2026, 7, 31)):
+        load_day(
+            l1a,
+            market="KOSPI",
+            bas_dd=day,
+            endpoint=ENDPOINTS["KOSPI"],
+            params={"basDd": day.strftime("%Y%m%d")},
+            rows=[_quote()],
+        )
+    load_corp_list(
+        l1a,
+        [
+            {
+                "corp_code": "c1",
+                "corp_name": "X",
+                "corp_eng_name": "X",
+                "stock_code": "005930",
+                "modify_date": "20260101",
+            }
+        ],
+        as_of=date(2026, 7, 31),
+    )
+    load_company(
+        l1a, "c1", _company(), as_of=date(2026, 7, 31), api_status="000", api_message="ok"
+    )
+    l1a.close()
+
+    def build(conn, *, full: bool) -> None:
+        derive_corporation(conn, l1a_path)
+        derive_price(conn, l1a_path, full=full)
+        derive_market_cap(conn, l1a_path, full=full)
+
+    full_db = open_layer1b(tmp_path / "full.db")
+    build(full_db, full=True)
+    incremental = open_layer1b(tmp_path / "inc.db")
+    build(incremental, full=False)
+
+    for table in ("price_daily", "market_cap_daily"):
+        full_rows = full_db.execute(f"SELECT * FROM {table} ORDER BY 1,2").fetchall()
+        inc_rows = incremental.execute(
+            f"SELECT * FROM {table} ORDER BY 1,2"
+        ).fetchall()
+        assert inc_rows == full_rows
+
+    before = incremental.execute("SELECT COUNT(*) FROM price_daily").fetchone()[0]
+    build(incremental, full=False)
+    after = incremental.execute("SELECT COUNT(*) FROM price_daily").fetchone()[0]
+    assert after == before
+
+
+def test_rate_daily_keeps_only_nominal_ktb_benchmarks(tmp_path: Path) -> None:
+    from mystock.l1b.rates import derive_rate_daily
+
+    l1a_path = tmp_path / "l1a.db"
+    l1a = open_layer1a(l1a_path)
+    l1a.execute(
+        "INSERT INTO fetch (source, endpoint, params_json, fetched_at) "
+        "VALUES ('krx','bon/kts_bydd_trd','{}','2025-12-30T00:00:00Z')"
+    )
+    l1a.execute(
+        "INSERT INTO krx_bond_daily VALUES (1,'20251230','KR1','국고03250-3512(25-11)','지표',100,3.385)"
+    )
+    l1a.execute(
+        "INSERT INTO krx_bond_daily VALUES (1,'20251230','KR2','물가00750-3406(24-6)','지표',100,0.959)"
+    )
+    l1a.execute(
+        "INSERT INTO krx_bond_daily VALUES (1,'20251230','KR3','국고02750-2812(25-10)','지표',100,2.952)"
+    )
+    l1a.commit()
+    l1a.close()
+
+    l1b = open_layer1b(tmp_path / "l1b.db")
+    written = derive_rate_daily(l1b, l1a_path)
+    rows = [
+        tuple(row)
+        for row in l1b.execute(
+            "SELECT rate_type, trade_date, yield, isu_cd FROM rate_daily ORDER BY 1"
+        ).fetchall()
+    ]
+
+    assert written == 2
+    assert rows == [
+        ("KTB10Y", "2025-12-30", 0.03385, "KR1"),
+        ("KTB3Y", "2025-12-30", 0.02952, "KR3"),
+    ]

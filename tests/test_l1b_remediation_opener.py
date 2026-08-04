@@ -23,6 +23,10 @@ EXPECTED_TABLES = {
     "market_cap_daily",
     "meta",
     "price_daily",
+    "dividend",
+    "index_daily",
+    "stock_beta",
+    "rate_daily",
 }
 
 

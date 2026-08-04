@@ -62,7 +62,11 @@ def _validate_latest_link_contract(conn: sqlite3.Connection) -> None:
 
 
 def derive_market_cap(
-    l1b_conn: sqlite3.Connection, layer1a_db_path: Path | str, *, commit: bool = True
+    l1b_conn: sqlite3.Connection,
+    layer1a_db_path: Path | str,
+    *,
+    commit: bool = True,
+    full: bool = False,
 ) -> int:
     """Rebuild ``market_cap_daily`` and enforce the link contract."""
     with (
@@ -70,7 +74,18 @@ def derive_market_cap(
         l1b_write_transaction(l1b_conn, commit=commit),
     ):
         _validate_latest_link_contract(l1b_conn)
-        l1b_conn.execute("DELETE FROM market_cap_daily")
+        watermark = ""
+        if not full:
+            row = l1b_conn.execute(
+                "SELECT MAX(trade_date) FROM market_cap_daily"
+            ).fetchone()
+            if row[0]:
+                watermark = row[0].replace("-", "")
+                l1b_conn.execute(
+                    "DELETE FROM market_cap_daily WHERE trade_date >= ?", (row[0],)
+                )
+        else:
+            l1b_conn.execute("DELETE FROM market_cap_daily")
         common_rows = l1b_conn.execute(
             """
             SELECT c.stock_code, q.bas_dd, q.mktcap,
@@ -81,9 +96,11 @@ def derive_market_cap(
               ON p.bas_dd = q.bas_dd
              AND substr(p.isu_cd, 1, 5) = substr(c.stock_code, 1, 5)
              AND p.isu_cd <> c.stock_code
+            WHERE q.bas_dd >= ?
             ORDER BY c.stock_code, q.bas_dd, p.isu_cd
-            """
-        ).fetchall()
+            """,
+                (watermark,),
+            ).fetchall()
         written = 0
         current_key: tuple[str, str] | None = None
         group: list[sqlite3.Row] = []

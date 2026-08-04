@@ -183,6 +183,13 @@ CREATE TABLE IF NOT EXISTS fs_bs (
     non_current_liabilities   INTEGER,
     inventories               INTEGER,
     trade_receivables         INTEGER,
+    cash_and_equivalents      INTEGER,
+    short_term_financial_assets INTEGER,
+    short_term_borrowings     INTEGER,
+    current_long_term_borrowings INTEGER,
+    current_bonds             INTEGER,
+    long_term_borrowings      INTEGER,
+    bonds_payable             INTEGER,
     source_rcept_no           TEXT NOT NULL,
     mapping_conflicts_json    TEXT,
     PRIMARY KEY (corp_code, period_end, reprt_code),
@@ -213,6 +220,7 @@ CREATE TABLE IF NOT EXISTS fs_is (
     revenue                   INTEGER,
     finance_income            INTEGER,
     finance_costs             INTEGER,
+    interest_expense          INTEGER,
     cost_of_sales             INTEGER,
     gross_profit              INTEGER,
     sga                       INTEGER,
@@ -310,4 +318,39 @@ CREATE TABLE IF NOT EXISTS identity_quarantine (
     unblock_criterion      TEXT,
     unblock_condition_json TEXT CHECK (json_valid(unblock_condition_json)),
     PRIMARY KEY (corp_code, dart_bsns_year, rcept_no)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS index_daily (
+    index_name   TEXT NOT NULL CHECK (index_name IN ('KOSPI','KOSDAQ')),
+    trade_date   TEXT NOT NULL,
+    close_price  REAL NOT NULL,
+    PRIMARY KEY (index_name, trade_date)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS dividend (
+    corp_code        TEXT NOT NULL,
+    period_end       TEXT NOT NULL,
+    stock_kind       TEXT NOT NULL CHECK (stock_kind IN ('보통주','우선주')),
+    dps              REAL,
+    dividend_yield   REAL,
+    PRIMARY KEY (corp_code, period_end, stock_kind)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS stock_beta (
+    stock_code   TEXT NOT NULL,
+    period_end   TEXT NOT NULL,
+    benchmark    TEXT NOT NULL,
+    beta_raw     REAL,
+    beta_blume   REAL,
+    observations INTEGER NOT NULL,
+    method       TEXT NOT NULL,
+    PRIMARY KEY (stock_code, period_end)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS rate_daily (
+    rate_type  TEXT NOT NULL CHECK (rate_type IN ('KTB10Y','KTB3Y')),
+    trade_date TEXT NOT NULL,
+    yield      REAL NOT NULL,
+    isu_cd     TEXT NOT NULL,
+    PRIMARY KEY (rate_type, trade_date)
 ) STRICT;
