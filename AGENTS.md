@@ -51,10 +51,20 @@ External DART/KRX responses
 - Formula code accepts immutable typed quantities and is free of SQLite,
   filesystem, network, environment, and clock access.
 - L2a contains one table per indicator from `indicator_map.json`, named
-  `{ABBR}_{code}` with uppercase abbreviation prefix
-  (`DE_debt_to_equity_ratio`, `OPM_operating_profit_margin`,
-  `ROE_return_on_ending_equity`), each keyed by
-  `(corp_code, period_end, reprt_code)`.
+  `{ABBR}_{code}` with uppercase abbreviation prefix (currently 33), each
+  keyed by `(corp_code, period_end, reprt_code)`.
+  - Stability: CR, QR, EQ, DE, CASH, CLR, ICR(x)
+  - Profitability: GPM, OPM, NPM, ROA, ROE, ROAE, ROAA, COGS, SGA
+  - Cash flow: CFO, CX, FCFM, CFD, FCF(currency)
+  - Activity (x, annual_only): TAT, ITO, RTO
+  - Valuation (x): PER, PBR, PSR, PCR
+  - Cost structure: TCR, SGP
+  - Coverage: BDR(%), FCC(x), SCC(x)
+  - Units are `%` by default; multiples use `x` and FCF uses the report
+    currency (`unit: "input"`) via the optional per-indicator `unit` field.
+  - Inputs may declare `"period": "prior_year"` (same corp/reprt, period_end
+    exactly one year earlier) or read `market_cap_daily` (latest
+    trade_date <= period_end). Both stay inside L1b.
 - An L2a run calculates in memory, then atomically inserts, updates, preserves,
   and deletes rows so every indicator table exactly matches the current report
   universe. It does not preserve append-only run history.
