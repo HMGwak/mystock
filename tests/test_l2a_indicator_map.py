@@ -100,6 +100,10 @@ def test_shipped_map_is_the_exact_authoritative_scope(tmp_path: Path) -> None:
         "total_cost_ratio",
         "return_on_invested_capital",
         "wacc",
+        "revenue_yoy_growth",
+        "operating_profit_yoy_growth",
+        "net_income_yoy_growth",
+        "roic_wacc_spread",
     }
     assert all(
         {"code", "abbr", "formula", "period_policy", "inputs"}

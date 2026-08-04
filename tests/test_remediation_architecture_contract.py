@@ -63,6 +63,10 @@ EXPECTED_L2A_TABLES = {
     "FCC_flow_cash_coverage",
     "SCC_stock_cash_coverage",
     "ROIC_return_on_invested_capital",
+    "RGRW_revenue_yoy_growth",
+    "OPGW_operating_profit_yoy_growth",
+    "NIGW_net_income_yoy_growth",
+    "SPREAD_roic_wacc_spread",
 }
 FORBIDDEN_IO_IMPORTS = {"httpx", "pathlib", "requests", "sqlite3", "urllib"}
 

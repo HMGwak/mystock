@@ -454,3 +454,55 @@ CREATE TABLE IF NOT EXISTS "WACC_wacc" (
     formula_inputs_json TEXT NOT NULL CHECK (json_valid(formula_inputs_json)),
     PRIMARY KEY (corp_code, period_end, reprt_code)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS "RGRW_revenue_yoy_growth" (
+    corp_code           TEXT NOT NULL,
+    period_end          TEXT NOT NULL,
+    reprt_code          TEXT NOT NULL,
+    value_text          TEXT,
+    status              TEXT NOT NULL
+        CHECK (status IN ('ok','missing','not_applicable','invalid_input')),
+    reason_code         TEXT,
+    unit                TEXT NOT NULL,
+    formula_inputs_json TEXT NOT NULL CHECK (json_valid(formula_inputs_json)),
+    PRIMARY KEY (corp_code, period_end, reprt_code)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS "OPGW_operating_profit_yoy_growth" (
+    corp_code           TEXT NOT NULL,
+    period_end          TEXT NOT NULL,
+    reprt_code          TEXT NOT NULL,
+    value_text          TEXT,
+    status              TEXT NOT NULL
+        CHECK (status IN ('ok','missing','not_applicable','invalid_input')),
+    reason_code         TEXT,
+    unit                TEXT NOT NULL,
+    formula_inputs_json TEXT NOT NULL CHECK (json_valid(formula_inputs_json)),
+    PRIMARY KEY (corp_code, period_end, reprt_code)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS "NIGW_net_income_yoy_growth" (
+    corp_code           TEXT NOT NULL,
+    period_end          TEXT NOT NULL,
+    reprt_code          TEXT NOT NULL,
+    value_text          TEXT,
+    status              TEXT NOT NULL
+        CHECK (status IN ('ok','missing','not_applicable','invalid_input')),
+    reason_code         TEXT,
+    unit                TEXT NOT NULL,
+    formula_inputs_json TEXT NOT NULL CHECK (json_valid(formula_inputs_json)),
+    PRIMARY KEY (corp_code, period_end, reprt_code)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS "SPREAD_roic_wacc_spread" (
+    corp_code           TEXT NOT NULL,
+    period_end          TEXT NOT NULL,
+    reprt_code          TEXT NOT NULL,
+    value_text          TEXT,
+    status              TEXT NOT NULL
+        CHECK (status IN ('ok','missing','not_applicable','invalid_input')),
+    reason_code         TEXT,
+    unit                TEXT NOT NULL,
+    formula_inputs_json TEXT NOT NULL CHECK (json_valid(formula_inputs_json)),
+    PRIMARY KEY (corp_code, period_end, reprt_code)
+) STRICT;

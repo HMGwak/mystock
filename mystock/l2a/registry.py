@@ -27,6 +27,11 @@ from mystock.l2a.formulas.cashflow import (
     calculate_free_cash_flow,
     calculate_stock_cash_coverage,
 )
+from mystock.l2a.formulas.growth import (
+    calculate_net_income_yoy_growth,
+    calculate_operating_profit_yoy_growth,
+    calculate_revenue_yoy_growth,
+)
 from mystock.l2a.formulas.profitability import (
     calculate_cost_of_sales_ratio,
     calculate_gross_profit_margin,
@@ -51,6 +56,7 @@ from mystock.l2a.formulas.solvency import (
     calculate_interest_coverage_ratio,
     calculate_quick_ratio,
 )
+from mystock.l2a.formulas.spread import calculate_roic_wacc_spread
 from mystock.l2a.formulas.valuation import (
     calculate_price_earnings_ratio,
     calculate_price_to_book_ratio,
@@ -100,6 +106,10 @@ FORMULA_WHITELIST: Mapping[str, Formula] = MappingProxyType(
         "calculate_flow_cash_coverage": calculate_flow_cash_coverage,
         "calculate_stock_cash_coverage": calculate_stock_cash_coverage,
         "calculate_wacc": calculate_wacc,
+        "calculate_revenue_yoy_growth": calculate_revenue_yoy_growth,
+        "calculate_operating_profit_yoy_growth": calculate_operating_profit_yoy_growth,
+        "calculate_net_income_yoy_growth": calculate_net_income_yoy_growth,
+        "calculate_roic_wacc_spread": calculate_roic_wacc_spread,
     }
 )
 _MAP_FIELDS = {"schema_version", "indicators"}

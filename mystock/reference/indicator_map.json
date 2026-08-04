@@ -765,6 +765,168 @@
           "period": "prior_year"
         }
       }
+    },
+    {
+      "code": "revenue_yoy_growth",
+      "abbr": "RGRW",
+      "formula": "calculate_revenue_yoy_growth",
+      "period_policy": "same_period",
+      "inputs": {
+        "revenue": {
+          "table": "fs_is",
+          "column": "revenue"
+        },
+        "prior_revenue": {
+          "table": "fs_is",
+          "column": "revenue",
+          "period": "prior_year"
+        }
+      }
+    },
+    {
+      "code": "operating_profit_yoy_growth",
+      "abbr": "OPGW",
+      "formula": "calculate_operating_profit_yoy_growth",
+      "period_policy": "same_period",
+      "inputs": {
+        "operating_profit": {
+          "table": "fs_is",
+          "column": "operating_profit"
+        },
+        "prior_operating_profit": {
+          "table": "fs_is",
+          "column": "operating_profit",
+          "period": "prior_year"
+        }
+      }
+    },
+    {
+      "code": "net_income_yoy_growth",
+      "abbr": "NIGW",
+      "formula": "calculate_net_income_yoy_growth",
+      "period_policy": "same_period",
+      "inputs": {
+        "net_income_parent": {
+          "table": "fs_is",
+          "column": "net_income_parent"
+        },
+        "prior_net_income_parent": {
+          "table": "fs_is",
+          "column": "net_income_parent",
+          "period": "prior_year"
+        }
+      }
+    },
+    {
+      "code": "roic_wacc_spread",
+      "abbr": "SPREAD",
+      "formula": "calculate_roic_wacc_spread",
+      "period_policy": "annual_only",
+      "inputs": {
+        "operating_profit": {
+          "table": "fs_is",
+          "column": "operating_profit"
+        },
+        "income_tax_expense": {
+          "table": "fs_is",
+          "column": "income_tax_expense"
+        },
+        "profit_before_tax": {
+          "table": "fs_is",
+          "column": "profit_before_tax"
+        },
+        "total_equity": {
+          "table": "fs_bs",
+          "column": "total_equity"
+        },
+        "prior_total_equity": {
+          "table": "fs_bs",
+          "column": "total_equity",
+          "period": "prior_year"
+        },
+        "short_term_borrowings": {
+          "table": "fs_bs",
+          "column": "short_term_borrowings"
+        },
+        "current_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "current_long_term_borrowings"
+        },
+        "current_bonds": {
+          "table": "fs_bs",
+          "column": "current_bonds"
+        },
+        "long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "long_term_borrowings"
+        },
+        "bonds_payable": {
+          "table": "fs_bs",
+          "column": "bonds_payable"
+        },
+        "prior_short_term_borrowings": {
+          "table": "fs_bs",
+          "column": "short_term_borrowings",
+          "period": "prior_year"
+        },
+        "prior_current_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "current_long_term_borrowings",
+          "period": "prior_year"
+        },
+        "prior_current_bonds": {
+          "table": "fs_bs",
+          "column": "current_bonds",
+          "period": "prior_year"
+        },
+        "prior_long_term_borrowings": {
+          "table": "fs_bs",
+          "column": "long_term_borrowings",
+          "period": "prior_year"
+        },
+        "prior_bonds_payable": {
+          "table": "fs_bs",
+          "column": "bonds_payable",
+          "period": "prior_year"
+        },
+        "market_cap_common": {
+          "table": "market_cap_daily",
+          "column": "common_market_cap"
+        },
+        "market_cap_preferred": {
+          "table": "market_cap_daily",
+          "column": "preferred_market_cap"
+        },
+        "preferred_dividend_yield": {
+          "table": "dividend",
+          "column": "dividend_yield",
+          "stock_kind": "우선주"
+        },
+        "beta": {
+          "table": "stock_beta",
+          "column": "beta_blume"
+        },
+        "interest_expense": {
+          "table": "fs_is",
+          "column": "interest_expense"
+        },
+        "finance_costs": {
+          "table": "fs_is",
+          "column": "finance_costs"
+        },
+        "marginal_tax_rate": {
+          "table": "_reference",
+          "column": "marginal_tax_rate"
+        },
+        "risk_free": {
+          "table": "_reference",
+          "column": "risk_free"
+        },
+        "erp": {
+          "table": "_reference",
+          "column": "erp"
+        }
+      }
     }
   ]
 }

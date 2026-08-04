@@ -41,6 +41,10 @@ EXPECTED_CODES = {
     "total_cost_ratio",
     "return_on_invested_capital",
     "wacc",
+    "revenue_yoy_growth",
+    "operating_profit_yoy_growth",
+    "net_income_yoy_growth",
+    "roic_wacc_spread",
 }
 
 
@@ -57,8 +61,8 @@ def _indicator_codes() -> tuple[str, ...]:
 def test_characterization_indicator_scope_has_thirty_five_unique_codes() -> None:
     """Retain the shipped thirty-five-indicator scope during authority migration."""
     codes = _indicator_codes()
-    assert len(codes) == 35
-    assert len(set(codes)) == 35
+    assert len(codes) == 39
+    assert len(set(codes)) == 39
     assert all(codes)
 
 

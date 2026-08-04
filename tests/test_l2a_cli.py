@@ -116,7 +116,7 @@ def test_run_success_is_concise_and_report_is_aggregate_only(
     output = capsys.readouterr().out.strip().splitlines()
     assert len(output) == 1
     assert output[0].startswith("success ")
-    assert "inserted=35" in output[0]
+    assert "inserted=39" in output[0]
     assert _hash(source) == before
     report = _reports(tmp_path)[0]
     assert report.name == "l2a-260803-010203.json"
@@ -133,7 +133,7 @@ def test_run_success_is_concise_and_report_is_aggregate_only(
         "deleted",
         "status_counts",
     }
-    assert payload["status_counts"] == {"missing": 31, "ok": 4}
+    assert payload["status_counts"] == {"missing": 35, "ok": 4}
     assert "c1" not in report.read_text(encoding="utf-8")
 
 
@@ -207,8 +207,8 @@ def test_unit_mismatch_is_successful_run_status_not_cli_failure(
     assert cli.main(["l2a", "run"]) == 0
 
     assert _payload(_reports(tmp_path)[0])["status_counts"] == {
-        "invalid_input": 16,
-        "missing": 16,
+        "invalid_input": 19,
+        "missing": 17,
         "ok": 3,
     }
 
